@@ -109,7 +109,7 @@ def main() -> None:
                     size=d["image_size"], augment=augment, max_shift=t["max_shift"])
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
-                          num_workers=t["num_workers"], pin_memory=True, generator=g,
+                          num_workers=t["num_workers"], pin_memory=torch.cuda.is_available(), generator=g,
                           worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
 
     train_dl = loader(tr, augment=True)

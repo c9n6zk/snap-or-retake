@@ -33,6 +33,9 @@ def main() -> int:
         x = torch.randn(1024, 1024, device="cuda")
         torch.cuda.synchronize()
         print(f"gpu check    matmul ok, result {float((x @ x).sum()):.1f}")
+    elif torch.backends.mps.is_available():
+        x = torch.randn(1024, 1024, device="mps")
+        print(f"gpu          Apple GPU (mps), matmul ok, result {float((x @ x).sum()):.1f}")
     else:
         print("gpu          not available; training will run on CPU and be slow")
 

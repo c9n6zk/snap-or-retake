@@ -1,6 +1,8 @@
 """The config, and what every run sets up first: the seed, the device, the mixed precision."""
 from __future__ import annotations
 
+import contextlib
+import os
 import random
 from pathlib import Path
 
@@ -24,10 +26,18 @@ def seed_everything(seed: int) -> None:
 
 
 def device() -> torch.device:
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    """CUDA if there is one, else the Mac GPU (MPS), else the CPU. DL_DEVICE=cpu forces a choice."""
+    forced = os.environ.get("DL_DEVICE")
+    if forced:
+        return torch.device(forced)
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
 def autocast(dev: torch.device, enabled: bool = True):
     """bfloat16 on a GPU that has it (Ampere and later); full precision everywhere else."""
     on = enabled and dev.type == "cuda" and torch.cuda.is_bf16_supported()
-    return torch.autocast(dev.type, dtype=torch.bfloat16, enabled=on)
+    if not on:                      # torch 2.4 raises on autocast("mps"), even when disabled
+        return contextlib.nullcontext()
+    return torch.autocast(dev.type, dtype=torch.bfloat16)
