@@ -22,6 +22,7 @@ table, marked "no", and the next step builds on the last one that did.
 | 2 | `model.widths` [8,16,32,64] → [16,32,64,128], on top of row 1 | lab 4: the network underfits and its training RMSE stayed above validation, so more capacity should help | `configs/ep16_wide.yaml` | 0.1724 | 0.1869 | 0.2252 | 0.1746 | 0.1925 | no (+0.0005 against row 1; worse on three of the four folds; the next step builds on row 1) |
 | 3 | `train.weight_decay` 0.05 → 0.2, on top of row 1 | a stronger pull of the weights towards zero should make the filters less specific to the training pages | `configs/ep16_wd02.yaml` | 0.1714 | 0.1851 | 0.2295 | 0.1727 | 0.1930 | no (+0.0010 against row 1; worse on three of the four folds; the network underfits, so there was little to regularise) |
 | 4 | `train.epochs` 16 → 24, on top of row 1 (rows 2 and 3 were "no", so the chain is 0 → 1 → 4) | the network still underfits: the 12 → 16 step helped on every fold, and the training RMSE was still above validation | `configs/ep24.yaml` | 0.1645 | 0.1697 | 0.2272 | 0.1724 | 0.1882 | yes (−0.0038 against row 1; lower on all four folds, though fold 2 only by 0.0002; one seed) |
+| 5 | `train.lr` 2e-3 → 4e-3, on top of row 4 | with the network still underfitting, bigger steps might get further in the same number of epochs | `configs/ep24_lr4.yaml` | 0.1628 | 0.1796 | 0.2297 | 0.1727 | 0.1905 | no (+0.0023 against row 4; better only on fold 0; the next step builds on row 4) |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.
