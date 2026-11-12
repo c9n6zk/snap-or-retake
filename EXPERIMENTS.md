@@ -19,7 +19,7 @@ table, marked "no", and the next step builds on the last one that did.
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, my own run (Mac GPU, MPS, seed 42; the slides' CUDA run gave 0.194) | | `configs/reference.yaml` | 0.1735 | 0.1836 | 0.2340 | 0.1802 | 0.1968 | yes |
 | 1 | `train.epochs` 12 → 16 | the network underfits (lab 4: the training RMSE stayed above the validation RMSE), so more epochs should help; lab 4 saw −0.004 from 12 to 16 on one fold | `configs/ep16.yaml` | 0.1712 | 0.1826 | 0.2274 | 0.1735 | 0.1920 | yes (−0.0048; lower on all four folds; one seed, so a gain of about the size of the seed noise) |
-| 2 | | | | | | | | | |
+| 2 | `model.widths` [8,16,32,64] → [16,32,64,128], on top of row 1 | lab 4: the network underfits and its training RMSE stayed above validation, so more capacity should help | `configs/ep16_wide.yaml` | 0.1724 | 0.1869 | 0.2252 | 0.1746 | 0.1925 | no (+0.0005 against row 1; worse on three of the four folds; the next step builds on row 1) |
 | 3 | | | | | | | | | |
 | 4 | | | | | | | | | |
 
