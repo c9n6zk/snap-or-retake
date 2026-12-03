@@ -113,11 +113,20 @@ def main() -> None:
     # batch, so that every step's gradient is averaged over the same number of
     # photographs. The generator seeds the shuffling, worker_init the
     # augmentation in each worker process.
+    # train.accumulate splits each batch into that many smaller ones whose gradients
+    # are summed before the step (a 16-photograph batch as two of 8 on a GPU that
+    # cannot hold 16): the same arithmetic as the whole batch, since nothing in the
+    # networks depends on the batch size except BatchNorm's statistics.
+    accumulate = int(t.get("accumulate", 1))
+    if t["batch_size"] % accumulate:
+        raise SystemExit(f"train.batch_size {t['batch_size']} is not a multiple of train.accumulate {accumulate}")
+
     def loader(rows, augment):
         ds = photos(cfg, rows["split"] if "split" in rows else "train", rows["image_id"], rows[TARGET],
                     augment=augment, weights=rows["weight"] if "weight" in rows else None)
         g = torch.Generator().manual_seed(cfg["seed"])
-        return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
+        return DataLoader(ds, batch_size=t["batch_size"] // accumulate if augment else t["batch_size"],
+                          shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=torch.cuda.is_available(), generator=g,
                           worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
 
@@ -141,7 +150,7 @@ def main() -> None:
     # scheduler is stepped after every batch, so `total` counts batches.
     opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0)),
                             lr=t["lr"])
-    total = t["epochs"] * len(train_dl)
+    total = t["epochs"] * (len(train_dl) // accumulate)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
     # Loss scaling is needed only for float16 (Kaggle's T4); everywhere else the
     # scaler is disabled and these calls are plain backward(), clip and step.
@@ -150,8 +159,11 @@ def main() -> None:
     log = []
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
-        start, losses = time.time(), []
-        for x, y, w in train_dl:
+        start, losses, steps = time.time(), [], len(train_dl) // accumulate
+        opt.zero_grad(set_to_none=True)
+        for i, (x, y, w) in enumerate(train_dl):
+            if i >= steps * accumulate:             # a leftover part-batch at the end: skipped, as drop_last would
+                break
             x, y, w = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True), w.to(dev, non_blocking=True)
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
@@ -160,8 +172,10 @@ def main() -> None:
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
             loss = loss_fn(logit, y, w)
-            opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
+            scaler.scale(loss / accumulate).backward()
+            losses.append(loss.item())
+            if (i + 1) % accumulate:
+                continue
             scaler.unscale_(opt)
             # Clipping the gradient norm at 1 stops a single bad batch from
             # making a huge step; in a normal step it does nothing.
@@ -169,7 +183,7 @@ def main() -> None:
             scaler.step(opt)
             scaler.update()
             sched.step()
-            losses.append(loss.item())
+            opt.zero_grad(set_to_none=True)
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
         # computed after the epoch on every photograph of the held-out fold.

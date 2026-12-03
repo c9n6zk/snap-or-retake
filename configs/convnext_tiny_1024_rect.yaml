@@ -25,6 +25,7 @@ model:
 train:
   epochs: 12
   batch_size: 16
+  accumulate: 2                  # the 16 as two batches of 8 with the gradients summed: a 15 GB T4 cannot hold 16 photographs of 1024 x 768 through ConvNeXt
   lr: 1.0e-3                     # the head's learning rate (resnet18.yaml: 3.0e-4)
   backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4, as in resnet18.yaml
   weight_decay: 0.01             # the reference: 0.05

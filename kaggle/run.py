@@ -69,9 +69,9 @@ cfg = yaml.safe_load(open(JOB["config"], encoding="utf-8"))
 cfg["train"]["num_workers"] = JOB.get("num_workers", 2)
 config = Path(JOB["config"]).with_name(Path(JOB["config"]).stem + "_kaggle.yaml")
 yaml.safe_dump(cfg, open(config, "w", encoding="utf-8"), sort_keys=False)
-sh(f"nvidia-smi --query-gpu=name,memory.total --format=csv")
+sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
 sh(f"python -m src.prepare --config {config}")
-sh(f"python scripts/sanity.py --config {config}")
+sh(f"python scripts/sanity.py --config {config} --n {cfg['train']['batch_size'] // int(cfg['train'].get('accumulate', 1))}")
 
 # 5. the folds, as many at a time as there are GPUs
 gpus = max(1, len(subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.strip().splitlines()))
