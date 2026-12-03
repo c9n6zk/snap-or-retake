@@ -66,7 +66,9 @@ cat > "$tmp/kernel/kernel-metadata.json" <<JSON
   "model_sources": []
 }
 JSON
-"$KAGGLE" kernels push -p "$tmp/kernel" --accelerator NvidiaTeslaT4
+result=$("$KAGGLE" kernels push -p "$tmp/kernel" --accelerator NvidiaTeslaT4 2>&1)
+echo "$result"
+echo "$result" | grep -qi "error" && { echo "not pushed (Kaggle allows 2 batch GPU sessions at a time: wait for one to finish)"; exit 1; }
 echo "pushed $KAGGLE_USER/$slug: $config -> $out"
 echo "status:  $KAGGLE kernels status $KAGGLE_USER/$slug"
 echo "results: $KAGGLE kernels output $KAGGLE_USER/$slug -p $out"
