@@ -33,7 +33,7 @@ import time
 import numpy as np
 import torch
 
-from src.config import autocast, device, load_config, seed_everything
+from src.config import autocast, device, grad_scaler, load_config, seed_everything
 from src.data import TARGET, cache_path, photos, train_table
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
@@ -61,17 +61,24 @@ def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.
 
 
 def train_steps(model, x, y, steps: int, lr: float, amp: bool, dev) -> list[float]:
-    """Train on this one batch only: AdamW, no weight decay, no schedule; the loss before every step."""
+    """Train on this one batch only: AdamW, no weight decay, no schedule; the loss before every step.
+
+    The same mixed precision as train.py, loss scaling included: in float16
+    (Kaggle's T4) the gradients underflow without it, and the check would fail
+    for a reason the training does not have.
+    """
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
+    scaler = grad_scaler(dev, amp)
     losses = []
     for _ in range(steps):
         with autocast(dev, amp):
             logit = model(x)
         loss = loss_fn(logit, y)
         opt.zero_grad(set_to_none=True)
-        loss.backward()
-        opt.step()
+        scaler.scale(loss).backward()
+        scaler.step(opt)
+        scaler.update()
         losses.append(loss.item())
     return losses
 
