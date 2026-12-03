@@ -53,3 +53,4 @@ kaggle.json
 
 # Weights & Biases local run directory
 wandb/
+kaggle/kaggle.env

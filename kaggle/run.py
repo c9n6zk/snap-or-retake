@@ -1,0 +1,104 @@
+"""The four folds of one config on a Kaggle GPU kernel, two folds at a time on the two T4s.
+
+Pushed by kaggle/push.sh, which fills in JOB below, uploads this repository's committed code (no
+data) as a new version of a private Kaggle dataset, and starts this file as a private script kernel.
+The kernel expects under /kaggle/input: the competition (test/, sample_submission.csv), the course's
+training dataset (train.csv, train/), the code dataset, and, optionally, a dataset holding
+torchvision's ImageNet weights (hub/checkpoints/*.pth), so that no download is needed. The results
+(the four *_val.csv, logs and checkpoints, the out-of-fold RMSE) land in /kaggle/working/out, for
+`kaggle kernels output`.
+"""
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+JOB = {"config": "configs/convnext_tiny_768_rect.yaml", "out": "models/convnext_tiny_768_rect",
+       "folds": [0, 1, 2, 3], "num_workers": 2}   # <- written by kaggle/push.sh
+
+WORK = Path("/kaggle/working")
+REPO = WORK / "repo"
+
+
+def find(name: str) -> str:
+    hits = sorted(glob.glob(f"/kaggle/input/**/{name}", recursive=True))
+    assert hits, f"{name} not found under /kaggle/input: is that input attached?"
+    return hits[0]
+
+
+def sh(cmd: str, **env) -> None:
+    print("$", cmd, flush=True)
+    subprocess.run(cmd, shell=True, check=True, env={**ENV, **env})
+
+
+# 1. the code: the committed repository, from the code dataset
+code_root = Path(find("src/train.py")).parent.parent
+shutil.copytree(code_root, REPO, dirs_exist_ok=True)
+os.chdir(REPO)
+ENV = {**os.environ, "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "WANDB_MODE": "disabled",
+       "TORCH_HOME": str(WORK / ".cache" / "torch")}
+
+# 2. the data, linked where the code expects it
+train_csv, sample = find("train.csv"), find("sample_submission.csv")
+links = {"train.csv": train_csv, "train": os.path.join(os.path.dirname(train_csv), "train"),
+         "sample_submission.csv": sample, "test": os.path.join(os.path.dirname(sample), "test")}
+os.makedirs("data/raw", exist_ok=True)
+for name, src in links.items():
+    assert os.path.exists(src), src
+    if not os.path.lexists(f"data/raw/{name}"):
+        os.symlink(src, f"data/raw/{name}")
+print({k: (len(os.listdir(v)) if os.path.isdir(v) else v) for k, v in links.items()}, flush=True)
+
+# 3. ImageNet weights from an attached dataset, if there is one (otherwise torchvision downloads them)
+checkpoints = WORK / ".cache" / "torch" / "hub" / "checkpoints"
+checkpoints.mkdir(parents=True, exist_ok=True)
+for p in glob.glob("/kaggle/input/**/*.pth", recursive=True):
+    shutil.copy(p, checkpoints)
+print("weights on hand:", sorted(p.name for p in checkpoints.iterdir()), flush=True)
+
+# 4. the config for this machine: fewer loader workers, two runs share four CPU cores
+cfg = yaml.safe_load(open(JOB["config"], encoding="utf-8"))
+cfg["train"]["num_workers"] = JOB.get("num_workers", 2)
+config = Path(JOB["config"]).with_name(Path(JOB["config"]).stem + "_kaggle.yaml")
+yaml.safe_dump(cfg, open(config, "w", encoding="utf-8"), sort_keys=False)
+sh(f"nvidia-smi --query-gpu=name,memory.total --format=csv")
+sh(f"python -m src.prepare --config {config}")
+sh(f"python scripts/sanity.py --config {config}")
+
+# 5. the folds, as many at a time as there are GPUs
+gpus = max(1, len(subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.strip().splitlines()))
+pending, running, out = list(JOB["folds"]), {}, JOB["out"]
+started = time.time()
+while pending or running:
+    busy = {gpu for _, gpu in running.values()}
+    while pending and len(running) < gpus:
+        gpu = next(g for g in range(gpus) if g not in busy)
+        k = pending.pop(0)
+        log = open(WORK / f"fold{k}.log", "w")
+        proc = subprocess.Popen(f"python -m src.train --fold {k} --config {config} --out {out}", shell=True,
+                                env={**ENV, "CUDA_VISIBLE_DEVICES": str(gpu)}, stdout=log, stderr=subprocess.STDOUT)
+        running[k] = (proc, gpu)
+        busy.add(gpu)
+        print(f"fold {k} started on GPU {gpu} at {time.time() - started:.0f} s", flush=True)
+    time.sleep(30)
+    for k, (proc, gpu) in list(running.items()):
+        if proc.poll() is not None:
+            del running[k]
+            tail = open(WORK / f"fold{k}.log").read().splitlines()[-25:]
+            print(f"fold {k} finished with code {proc.returncode} at {time.time() - started:.0f} s\n  " + "\n  ".join(tail), flush=True)
+            if proc.returncode:
+                sys.exit(f"fold {k} failed")
+
+# 6. the out-of-fold RMSE and everything worth downloading
+if sorted(JOB["folds"]) == [0, 1, 2, 3]:
+    sh(f"python scripts/oof.py {out}")
+dst = WORK / "out"
+dst.mkdir(exist_ok=True)
+for f in list(Path(out).glob("*")) + list(WORK.glob("fold*.log")) + [config]:
+    shutil.copy(f, dst)
+print("done:", sorted(p.name for p in dst.iterdir()), flush=True)
