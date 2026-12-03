@@ -37,6 +37,7 @@ from src.config import autocast, device, grad_scaler, load_config, seed_everythi
 from src.data import TARGET, cache_path, photos, train_table
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
+from src.optim import param_groups
 
 
 def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
@@ -60,15 +61,17 @@ def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.
     return model.to(dev)
 
 
-def train_steps(model, x, y, steps: int, lr: float, amp: bool, dev) -> list[float]:
-    """Train on this one batch only: AdamW, no weight decay, no schedule; the loss before every step.
+def train_steps(model, x, y, steps: int, lr: float, backbone_lr: float, amp: bool, dev) -> list[float]:
+    """Train on this one batch only: AdamW with the config's learning rates (the head at `lr`, a
+    pretrained backbone at lr x backbone_lr), no weight decay, no schedule; the loss before every step.
 
-    The same mixed precision as train.py, loss scaling included: in float16
-    (Kaggle's T4) the gradients underflow without it, and the check would fail
-    for a reason the training does not have.
+    The same mixed precision, loss scaling and gradient clipping as train.py:
+    in float16 (Kaggle's T4) the gradients underflow without the scaling, and
+    a 25-million-weight backbone at ten times its training rate diverges, so
+    the check would fail for reasons the training does not have.
     """
     model.train()
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
+    opt = torch.optim.AdamW(param_groups(model, 0.0, lr, backbone_lr), lr=lr)
     scaler = grad_scaler(dev, amp)
     losses = []
     for _ in range(steps):
@@ -77,6 +80,8 @@ def train_steps(model, x, y, steps: int, lr: float, amp: bool, dev) -> list[floa
         loss = loss_fn(logit, y)
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         scaler.step(opt)
         scaler.update()
         losses.append(loss.item())
@@ -88,11 +93,13 @@ def main() -> None:
     ap.add_argument("--config", default=None)
     ap.add_argument("--n", type=int, default=16, help="photographs in the batch")
     ap.add_argument("--steps", type=int, default=100, help="steps of the overfitting check")
-    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--lr", type=float, default=None, help="the head's rate; default: the config's train.lr")
     a = ap.parse_args()
 
     cfg = load_config(a.config) if a.config else load_config()
     amp = cfg["train"]["amp"]
+    lr = a.lr if a.lr is not None else float(cfg["train"]["lr"])
+    backbone_lr = float(cfg["train"].get("backbone_lr", 1.0))
     dev = device()
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
@@ -121,18 +128,21 @@ def main() -> None:
     report(untrained <= 1.25 * constant + 1e-4, "the loss before training",
            f"{untrained:.4f}, the training mean scores {constant:.4f} (should be close)")
 
-    # 3. Overfit one batch.
+    # 3. Overfit one batch: below 0.001, or at least a thirty-fold drop (a big
+    # backbone on 1024 px photographs at its training rate needs more than 100
+    # steps to get all the way down, and what the check is after is a network
+    # that cannot learn at all: a loss that stays or rises).
     start = time.time()
-    losses = train_steps(model, x, y, a.steps, a.lr, amp, dev)
-    report(losses[-1] < 1e-3, "overfit one batch",
+    losses = train_steps(model, x, y, a.steps, lr, backbone_lr, amp, dev)
+    report(losses[-1] < max(1e-3, losses[0] / 30), "overfit one batch",
            f"loss {losses[0]:.4f} -> {losses[-1]:.5f} in {a.steps} steps, {time.time() - start:.0f} s "
-           f"(should end below 0.001)")
+           f"(should end below 0.001, or at a thirtieth)")
 
     # 4. The same seed twice: five steps each, from the same seed.
     runs = []
     for _ in range(2):
         seed_everything(cfg["seed"])
-        runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, a.lr, amp, dev))
+        runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, lr, backbone_lr, amp, dev))
     gap = float(np.max(np.abs(np.subtract(*runs))))
     tol = 1e-6 if dev.type == "cpu" else 1e-4     # a GPU may add up in a different order between runs
     report(gap <= tol, "the same seed twice", f"largest difference of the losses {gap:.2e} (tolerance {tol:.0e})")

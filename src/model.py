@@ -96,9 +96,13 @@ class PretrainedCNN(nn.Module):
         self.register_buffer("rgb_mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("rgb_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
 
-        # the head starts as SmallCNN's does: the untrained network predicts the training mean
+        # the head starts at zero weights with its bias at logit(prior), so that the
+        # untrained network predicts exactly the training mean whatever the backbone's
+        # feature scale (EfficientNet's pooled features are large: with SmallCNN's tiny
+        # random weights its first predictions were off by 0.1-0.2; rows 6-10 were
+        # trained with that tiny random start, a difference of the size of a seed)
         p = min(max(float(prior), 1e-3), 1 - 1e-3)
-        nn.init.normal_(self.head.weight, std=1e-3)
+        nn.init.zeros_(self.head.weight)
         nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
 
         # TASK 2a: the parts that do not learn
