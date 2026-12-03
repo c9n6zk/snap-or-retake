@@ -40,8 +40,8 @@ import torch
 from torch.utils.data import DataLoader
 
 from src import tracking
-from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, cache_path, train_table, worker_init
+from src.config import autocast, device, grad_scaler, load_config, seed_everything
+from src.data import TARGET, Photos, assign_folds, photos, train_table, worker_init
 from src.evaluate import predict, rmse
 from src.loss import loss_fn
 from src.model import build_model
@@ -98,15 +98,15 @@ def main() -> None:
         tr, va = df[df["fold"] != k], df[df["fold"] == k]
     print(f"{name}: {len(tr)} training photographs, {len(va)} validation")
 
-    # --- 3. Data loaders. They read the 1024 px copies written by prepare.py
-    # (run it first) and letterbox them to image_size grey squares. Only the
+    # --- 3. Data loaders. They read the resized copies written by prepare.py
+    # (run it first) and letterbox them to grey squares of image_size, or to
+    # upright rectangles when the config sets data.aspect (src/data.py). Only the
     # training loader augments and shuffles; it also drops the last, smaller
     # batch, so that every step's gradient is averaged over the same number of
     # photographs. The generator seeds the shuffling, worker_init the
     # augmentation in each worker process.
     def loader(rows, augment):
-        ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
-                    size=d["image_size"], augment=augment, max_shift=t["max_shift"])
+        ds = photos(cfg, "train", rows["image_id"], rows[TARGET], augment=augment)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=torch.cuda.is_available(), generator=g,
@@ -123,8 +123,7 @@ def main() -> None:
     dev = device()
     model = build_model(cfg, prior=float(tr[TARGET].mean()))
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
-        mean, std = pixel_stats(Photos([cache_path(cfg, "train", i) for i in tr["image_id"]],
-                                       size=d["image_size"]))
+        mean, std = pixel_stats(photos(cfg, "train", tr["image_id"]))
         model.in_mean.fill_(mean)
         model.in_std.fill_(std)
     model.to(dev)
@@ -135,6 +134,9 @@ def main() -> None:
                             lr=t["lr"])
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
+    # Loss scaling is needed only for float16 (Kaggle's T4); everywhere else the
+    # scaler is disabled and these calls are plain backward(), clip and step.
+    scaler = grad_scaler(dev, t["amp"])
 
     log = []
     for epoch in range(1, t["epochs"] + 1):
@@ -150,11 +152,13 @@ def main() -> None:
             # stays in [0, 1] like the label, the loss is the square of the metric.
             loss = loss_fn(logit, y)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
             # Clipping the gradient norm at 1 stops a single bad batch from
             # making a huge step; in a normal step it does nothing.
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
             sched.step()
             losses.append(loss.item())
         # train_rmse is measured on augmented photographs while the weights were

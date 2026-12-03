@@ -6,6 +6,7 @@ would not show in the validation score and would show on the leaderboard.
 """
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import cv2
@@ -53,37 +54,62 @@ def cache_path(cfg: dict, split: str, image_id: str) -> Path:
 
 
 def resize_photo(src: Path, dst: Path, size: int) -> None:
-    """Long side to `size` px, aspect kept. Used for training and test photographs alike."""
+    """Long side to `size` px, aspect kept. Used for training and test photographs alike.
+
+    A photograph that is already no larger than `size` is copied byte for byte:
+    re-encoding it would change the JPEG noise and blockiness that the network
+    may read as part of the quality. (The released photographs have their long
+    side at 2048 px, so a `cache_size` of 2048 is the originals themselves.)
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
     im = Image.open(src)
+    if max(im.size) <= size:
+        im.close()
+        shutil.copyfile(src, dst)
+        return
     im.draft("RGB", (size, size))          # decode the JPEG at 1/2 or 1/4 scale when that is enough
     im = im.convert("RGB")
     im.thumbnail((size, size), Image.LANCZOS)
-    dst.parent.mkdir(parents=True, exist_ok=True)
     im.save(dst, quality=95)
 
 
-def letterbox(path: Path, size: int) -> np.ndarray:
-    """The photograph as grey uint8 (size, size): long side scaled to `size`, centred on mid-grey.
+def canvas(size: int, aspect: float = 1.0) -> tuple[int, int]:
+    """Height and width of what the network sees: a square of `size` (aspect 1, the reference),
+    or an upright rectangle `size` high and `aspect` times that wide (0.75: the 3:4 of most phones)."""
+    return size, int(round(size * aspect))
+
+
+def letterbox(path: Path, size: int, aspect: float = 1.0) -> np.ndarray:
+    """The photograph as grey uint8 of shape canvas(size, aspect): scaled to fit, centred on mid-grey.
 
     Area averaging when shrinking, so that fine blur survives the resize as
     well as it can; that blur is what the label is mostly about. Grey, as in
     labs 3 and 4: the cache keeps the colour for whoever needs it.
+
+    On an upright canvas (aspect < 1) a landscape photograph is first turned by
+    90 degrees, so that a 3:4 page fills the canvas instead of a quarter of a
+    square being grey border: the same pixels buy a third more resolution. The
+    label does not depend on which way the phone was held, because the OCR
+    pipeline rectified the page before reading it (lab 1).
     """
     im = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    H, W = canvas(size, aspect)
+    if W < H and im.shape[1] > im.shape[0]:
+        im = np.ascontiguousarray(np.rot90(im))
     h, w = im.shape
-    s = size / max(h, w)
+    s = min(H / h, W / w)
     if s != 1.0:
         im = cv2.resize(im, (round(w * s), round(h * s)),
                         interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
         h, w = im.shape
-    out = np.full((size, size), GREY, np.uint8)
-    top, left = (size - h) // 2, (size - w) // 2
+    out = np.full((H, W), GREY, np.uint8)
+    top, left = (H - h) // 2, (W - w) // 2
     out[top:top + h, left:left + w] = im
     return out
 
 
 class Photos(Dataset):
-    """Photographs from the resize cache, letterboxed, as float tensors (1, size, size) in [0, 1].
+    """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
 
     With `augment`, each photograph is mirrored left-right with probability
     1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation).
@@ -92,27 +118,37 @@ class Photos(Dataset):
     """
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
-                 max_shift: int = 16):
+                 max_shift: int = 16, aspect: float = 1.0):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
-        self.size, self.augment, self.max_shift = size, augment, max_shift
+        self.size, self.aspect, self.augment, self.max_shift = size, aspect, augment, max_shift
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i: int):
-        x = letterbox(self.paths[i], self.size)
+        x = letterbox(self.paths[i], self.size, self.aspect)
         if self.augment:
             if np.random.rand() < 0.5:
                 x = x[:, ::-1]
             s = self.max_shift
             if s:
+                H, W = canvas(self.size, self.aspect)
                 pad = np.pad(x, s, constant_values=GREY)
                 dy, dx = np.random.randint(0, 2 * s + 1, size=2)
-                x = pad[dy:dy + self.size, dx:dx + self.size]
+                x = pad[dy:dy + H, dx:dx + W]
         x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, y
+
+
+def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False) -> Photos:
+    """The photographs of `image_ids` as the config's network sees them: from the config's resize
+    cache, at its image size and canvas, augmented as it says. The one way train.py, predict.py
+    and the checks build a dataset, so that they can never prepare an image differently."""
+    d = cfg["data"]
+    return Photos([cache_path(cfg, split, i) for i in image_ids], targets, size=d["image_size"],
+                  augment=augment, max_shift=cfg["train"]["max_shift"], aspect=d.get("aspect", 1.0))
 
 
 def worker_init(worker_id: int) -> None:
