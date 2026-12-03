@@ -25,16 +25,16 @@ trap 'rm -rf "$tmp"' EXIT
 
 # 1. the code dataset
 mkdir -p "$tmp/code"
-git archive HEAD src configs scripts kaggle requirements.txt | tar -x -C "$tmp/code"
+git archive --format=zip -o "$tmp/code/code.zip" HEAD src configs scripts kaggle requirements.txt
 cat > "$tmp/code/dataset-metadata.json" <<JSON
 {"title": "$CODE_DATASET", "id": "$KAGGLE_USER/$CODE_DATASET", "licenses": [{"name": "CC0-1.0"}]}
 JSON
 if "$KAGGLE" datasets list --mine 2>/dev/null | grep -q "^$KAGGLE_USER/$CODE_DATASET "; then
-    "$KAGGLE" datasets version -p "$tmp/code" -m "$(git log --oneline -1)" --dir-mode zip
+    "$KAGGLE" datasets version -p "$tmp/code" -m "$(git log --oneline -1)"
 else
-    "$KAGGLE" datasets create -p "$tmp/code" --dir-mode zip
-    sleep 20     # a new dataset takes a moment to become usable as an input
+    "$KAGGLE" datasets create -p "$tmp/code"
 fi
+sleep 30     # a new version takes a moment to become usable as an input
 
 # 2. the kernel
 mkdir -p "$tmp/kernel"

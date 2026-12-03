@@ -36,9 +36,12 @@ def sh(cmd: str, **env) -> None:
     subprocess.run(cmd, shell=True, check=True, env={**ENV, **env})
 
 
-# 1. the code: the committed repository, from the code dataset
-code_root = Path(find("src/train.py")).parent.parent
-shutil.copytree(code_root, REPO, dirs_exist_ok=True)
+# 1. the code: the committed repository, from the code dataset (Kaggle usually unpacks the zip itself)
+hits = sorted(glob.glob("/kaggle/input/**/src/train.py", recursive=True))
+if hits:
+    shutil.copytree(Path(hits[0]).parent.parent, REPO, dirs_exist_ok=True)
+else:
+    shutil.unpack_archive(find("code.zip"), REPO)
 os.chdir(REPO)
 ENV = {**os.environ, "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "WANDB_MODE": "disabled",
        "TORCH_HOME": str(WORK / ".cache" / "torch")}
