@@ -25,7 +25,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # 1. the code dataset
 mkdir -p "$tmp/code"
-git archive --format=zip -o "$tmp/code/code.zip" HEAD src configs scripts kaggle requirements.txt
+git archive --format=zip -o "$tmp/code/code.zip" HEAD src configs scripts kaggle requirements.txt $(git ls-tree -d --name-only HEAD pseudo 2>/dev/null)
 cat > "$tmp/code/dataset-metadata.json" <<JSON
 {"title": "$CODE_DATASET", "id": "$KAGGLE_USER/$CODE_DATASET", "licenses": [{"name": "CC0-1.0"}]}
 JSON
