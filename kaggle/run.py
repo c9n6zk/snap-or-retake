@@ -97,11 +97,31 @@ while pending or running:
             if proc.returncode:
                 sys.exit(f"fold {k} failed")
 
-# 6. the out-of-fold RMSE and everything worth downloading
-if sorted(JOB["folds"]) == [0, 1, 2, 3]:
-    sh(f"python scripts/oof.py {out}")
+# 6. the out-of-fold RMSE, the same with the config's test-time augmentation, the test predictions
 dst = WORK / "out"
 dst.mkdir(exist_ok=True)
+name = Path(out).name
+tta = cfg.get("predict", {}).get("tta", "none")
+if sorted(JOB["folds"]) == [0, 1, 2, 3]:
+    sh(f"python scripts/oof.py {out}")
+    sh(f"python -m src.predict {out}/*_fold?_*.pt --tta none --out submissions/{name}.csv")
+    if tta != "none":
+        sh(f"python scripts/tta_val.py {out} --tta {tta} --out {out}_tta")
+        sh(f"python scripts/oof.py {out}_tta")
+        sh(f"python -m src.predict {out}/*_fold?_*.pt --tta {tta} --out submissions/{name}_tta.csv")
+        (dst / "tta").mkdir(exist_ok=True)
+        for f in Path(f"{out}_tta").glob("*_val.csv"):
+            shutil.copy(f, dst / "tta")
+    (dst / "submissions").mkdir(exist_ok=True)
+    for f in Path("submissions").glob(f"{name}*.csv"):
+        shutil.copy(f, dst / "submissions")
+
+# 7. everything worth downloading into out/, and nothing else left behind (kernels output fetches all of /kaggle/working)
 for f in list(Path(out).glob("*")) + list(WORK.glob("fold*.log")) + [config]:
     shutil.copy(f, dst)
-print("done:", sorted(p.name for p in dst.iterdir()), flush=True)
+os.chdir(WORK)
+shutil.rmtree(REPO, ignore_errors=True)
+shutil.rmtree(WORK / ".cache", ignore_errors=True)
+for f in WORK.glob("fold*.log"):
+    f.unlink()
+print("done:", sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file()), flush=True)
