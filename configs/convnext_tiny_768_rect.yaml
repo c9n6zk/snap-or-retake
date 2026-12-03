@@ -33,5 +33,8 @@ train:
   amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
   num_workers: 4
 
+predict:
+  tta: hflip                     # the mean over the photograph and its left-right mirror (row 10)
+
 wandb:
   project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
