@@ -1,6 +1,6 @@
-# Backbone candidate on top of row 9 (configs/resnet18_bb03_1024_rect.yaml): torchvision's efficientnet_v2_s with its
-# ImageNet weights in place of ResNet-18, everything else the same. One change (the network).
-# python -m src.train --fold 0 --config configs/efficientnet_v2_s_1024_rect.yaml --out models/efficientnet_v2_s_1024_rect
+# Backbone candidate on top of rows 9-10 (configs/resnet18_bb03_1024_rect_tta.yaml): torchvision's efficientnet_v2_s with
+# its ImageNet weights in place of ResNet-18, everything else the same. One change (the network). On the Mac GPU its
+# fold 0 gave 0.1268 (3-6 min/epoch); the four folds run on Kaggle's T4s: kaggle/push.sh configs/efficientnet_v2_s_1024_rect.yaml models/efficientnet_v2_s_1024_rect
 
 seed: 42
 
@@ -24,6 +24,7 @@ model:
 train:
   epochs: 12
   batch_size: 16
+  accumulate: 2                  # the 16 as two batches of 8 with the gradients summed (memory of a 15 GB T4)
   lr: 1.0e-3                     # the head's learning rate (resnet18.yaml: 3.0e-4)
   backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4, as in resnet18.yaml
   weight_decay: 0.01             # the reference: 0.05
@@ -31,6 +32,9 @@ train:
   max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
   amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
   num_workers: 4
+
+predict:
+  tta: hflip                     # the mean over the photograph and its left-right mirror (row 10)
 
 wandb:
   project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
