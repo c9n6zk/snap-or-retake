@@ -112,16 +112,23 @@ class Photos(Dataset):
     """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
 
     With `augment`, each photograph is mirrored left-right with probability
-    1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation).
-    Nothing else: brightness, contrast and blur are what the label measures,
-    so changing them would make a training example with the wrong label.
+    1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation);
+    with `flip_vertical` also top-bottom with probability 1/2 (both flips
+    together: the page turned by 180 degrees), and with `crop_min` below 1 a
+    random window of the canvas, each side between `crop_min` and the whole,
+    is kept at a random place on grey, the rest cut off. All of these move
+    pixels; none of them changes a pixel's value. Nothing else: brightness,
+    contrast and blur are what the label measures, so changing them would
+    make a training example with the wrong label.
     """
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
-                 max_shift: int = 16, aspect: float = 1.0):
+                 max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
+                 crop_min: float = 1.0):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.size, self.aspect, self.augment, self.max_shift = size, aspect, augment, max_shift
+        self.flip_vertical, self.crop_min = flip_vertical, crop_min
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -129,11 +136,20 @@ class Photos(Dataset):
     def __getitem__(self, i: int):
         x = letterbox(self.paths[i], self.size, self.aspect)
         if self.augment:
+            H, W = canvas(self.size, self.aspect)
             if np.random.rand() < 0.5:
                 x = x[:, ::-1]
+            if self.flip_vertical and np.random.rand() < 0.5:
+                x = x[::-1, :]
+            if self.crop_min < 1.0:
+                h, w = (int(round(n * np.random.uniform(self.crop_min, 1.0))) for n in (H, W))
+                top, left = np.random.randint(0, H - h + 1), np.random.randint(0, W - w + 1)
+                out = np.full((H, W), GREY, np.uint8)
+                oy, ox = np.random.randint(0, H - h + 1), np.random.randint(0, W - w + 1)
+                out[oy:oy + h, ox:ox + w] = x[top:top + h, left:left + w]
+                x = out
             s = self.max_shift
             if s:
-                H, W = canvas(self.size, self.aspect)
                 pad = np.pad(x, s, constant_values=GREY)
                 dy, dx = np.random.randint(0, 2 * s + 1, size=2)
                 x = pad[dy:dy + H, dx:dx + W]
@@ -146,9 +162,10 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     """The photographs of `image_ids` as the config's network sees them: from the config's resize
     cache, at its image size and canvas, augmented as it says. The one way train.py, predict.py
     and the checks build a dataset, so that they can never prepare an image differently."""
-    d = cfg["data"]
+    d, t = cfg["data"], cfg["train"]
     return Photos([cache_path(cfg, split, i) for i in image_ids], targets, size=d["image_size"],
-                  augment=augment, max_shift=cfg["train"]["max_shift"], aspect=d.get("aspect", 1.0))
+                  augment=augment, max_shift=t["max_shift"], aspect=d.get("aspect", 1.0),
+                  flip_vertical=t.get("flip_vertical", False), crop_min=t.get("crop_min", 1.0))
 
 
 def worker_init(worker_id: int) -> None:
