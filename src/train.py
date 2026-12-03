@@ -41,7 +41,7 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, grad_scaler, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, photos, train_table, worker_init
+from src.data import TARGET, Photos, assign_folds, photos, pseudo_table, train_table, worker_init
 from src.evaluate import predict, rmse
 from src.loss import loss_fn
 from src.model import build_model
@@ -96,7 +96,15 @@ def main() -> None:
     else:
         k = int(a.fold)
         tr, va = df[df["fold"] != k], df[df["fold"] == k]
-    print(f"{name}: {len(tr)} training photographs, {len(va)} validation")
+    # Pseudo-labelled test photographs join the training rows when the config
+    # names them (src/data.py, pseudo_table); never the validation rows.
+    tr = tr.assign(split="train", weight=1.0)
+    pseudo = pseudo_table(cfg, a.fold)
+    if pseudo is not None:
+        tr = pd.concat([tr, pseudo.assign(split="test")], ignore_index=True)
+    print(f"{name}: {len(tr)} training photographs"
+          + (f" ({len(pseudo)} of them pseudo-labelled test photographs)" if pseudo is not None else "")
+          + f", {len(va)} validation")
 
     # --- 3. Data loaders. They read the resized copies written by prepare.py
     # (run it first) and letterbox them to grey squares of image_size, or to
@@ -106,7 +114,8 @@ def main() -> None:
     # photographs. The generator seeds the shuffling, worker_init the
     # augmentation in each worker process.
     def loader(rows, augment):
-        ds = photos(cfg, "train", rows["image_id"], rows[TARGET], augment=augment)
+        ds = photos(cfg, rows["split"] if "split" in rows else "train", rows["image_id"], rows[TARGET],
+                    augment=augment, weights=rows["weight"] if "weight" in rows else None)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=torch.cuda.is_available(), generator=g,
@@ -121,9 +130,9 @@ def main() -> None:
     # validation fold) and stored inside the model, so they travel with the
     # checkpoint and predict.py applies exactly the same standardisation.
     dev = device()
-    model = build_model(cfg, prior=float(tr[TARGET].mean()))
+    model = build_model(cfg, prior=float(tr.loc[tr["split"] == "train", TARGET].mean()))
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
-        mean, std = pixel_stats(photos(cfg, "train", tr["image_id"]))
+        mean, std = pixel_stats(photos(cfg, tr["split"], tr["image_id"]))
         model.in_mean.fill_(mean)
         model.in_std.fill_(std)
     model.to(dev)
@@ -142,15 +151,15 @@ def main() -> None:
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
         start, losses = time.time(), []
-        for x, y in train_dl:
-            x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
+        for x, y, w in train_dl:
+            x, y, w = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True), w.to(dev, non_blocking=True)
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):
                 logit = model(x)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
-            loss = loss_fn(logit, y)
+            loss = loss_fn(logit, y, w)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)

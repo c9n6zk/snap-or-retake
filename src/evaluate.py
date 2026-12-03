@@ -27,7 +27,7 @@ def predict(model: nn.Module, loader, amp: bool = True, tta: str = "none") -> np
     dev = device()
     model.to(dev).eval()
     out = []
-    for x, _ in loader:
+    for x, *_ in loader:
         x = x.to(dev, non_blocking=True)
         with autocast(dev, amp):
             views = [to_prediction(model(x.flip(dims) if dims else x)) for dims in TTA[tta]]

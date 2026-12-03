@@ -124,9 +124,12 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
-                 crop_min: float = 1.0):
+                 crop_min: float = 1.0, weights=None):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
+        # a weight per photograph for the loss: 1 for a real training row, less for a
+        # pseudo-labelled test photograph (src/loss.py); None means all 1
+        self.weights = None if weights is None else np.asarray(weights, np.float32)
         self.size, self.aspect, self.augment, self.max_shift = size, aspect, augment, max_shift
         self.flip_vertical, self.crop_min = flip_vertical, crop_min
 
@@ -155,17 +158,39 @@ class Photos(Dataset):
                 x = pad[dy:dy + H, dx:dx + W]
         x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
-        return x, y
+        w = torch.tensor(self.weights[i]) if self.weights is not None else torch.tensor(1.0)
+        return x, y, w
 
 
-def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False) -> Photos:
+def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False,
+           weights=None) -> Photos:
     """The photographs of `image_ids` as the config's network sees them: from the config's resize
     cache, at its image size and canvas, augmented as it says. The one way train.py, predict.py
-    and the checks build a dataset, so that they can never prepare an image differently."""
+    and the checks build a dataset, so that they can never prepare an image differently.
+    `split` may also be a list with one entry per photograph ("train" or "test")."""
     d, t = cfg["data"], cfg["train"]
-    return Photos([cache_path(cfg, split, i) for i in image_ids], targets, size=d["image_size"],
-                  augment=augment, max_shift=t["max_shift"], aspect=d.get("aspect", 1.0),
-                  flip_vertical=t.get("flip_vertical", False), crop_min=t.get("crop_min", 1.0))
+    splits = [split] * len(image_ids) if isinstance(split, str) else list(split)
+    return Photos([cache_path(cfg, s, i) for s, i in zip(splits, image_ids, strict=True)], targets,
+                  size=d["image_size"], augment=augment, max_shift=t["max_shift"],
+                  aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
+                  crop_min=t.get("crop_min", 1.0), weights=weights)
+
+
+def pseudo_table(cfg: dict, fold: str) -> pd.DataFrame | None:
+    """Test photographs with predicted labels to train on as well (semi-supervised learning on the
+    unlabelled test images, allowed by the rules while training), or None.
+
+    `data.pseudo` names a submission file (image_id, usability); `{fold}` in the name becomes the
+    fold being trained, so that fold k learns only from labels predicted by models that never saw
+    fold k's validation photographs, and the out-of-fold score stays honest. `data.pseudo_weight`
+    (default 1) is each pseudo-labelled photograph's weight in the loss against a real one.
+    """
+    pattern = cfg["data"].get("pseudo")
+    if not pattern:
+        return None
+    df = pd.read_csv(pattern.format(fold=fold))[["image_id", TARGET]]
+    df["weight"] = float(cfg["data"].get("pseudo_weight", 1.0))
+    return df
 
 
 def worker_init(worker_id: int) -> None:

@@ -47,7 +47,7 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
     if not paths[0].exists():
         sys.exit(f"{paths[0]} is missing: run python -m src.prepare first")
     ds = photos(cfg, "train", rows["image_id"], rows[TARGET])
-    x, y = zip(*(ds[i] for i in range(n)), strict=True)
+    x, y, _ = zip(*(ds[i] for i in range(n)), strict=True)
     return torch.stack(x), torch.stack(y), float(df[TARGET].mean())
 
 

@@ -12,7 +12,6 @@ and nothing raises an error.
 from __future__ import annotations
 
 import torch
-import torch.nn as nn
 
 
 def to_prediction(out: torch.Tensor) -> torch.Tensor:
@@ -20,6 +19,15 @@ def to_prediction(out: torch.Tensor) -> torch.Tensor:
     return torch.sigmoid(out.float())
 
 
-def loss_fn(out: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """MSE of the prediction against the label: the loss is the square of the metric (RMSE)."""
-    return nn.functional.mse_loss(to_prediction(out), y)
+def loss_fn(out: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None) -> torch.Tensor:
+    """MSE of the prediction against the label: the loss is the square of the metric (RMSE).
+
+    With weights (pseudo-labelled photographs count less than real ones), the
+    weighted mean of the squared errors, so that the scale of the loss, and of
+    the gradient, stays that of the plain mean.
+    """
+    se = (to_prediction(out) - y) ** 2
+    if w is None:
+        return se.mean()
+    w = w.float()
+    return (w * se).sum() / w.sum().clamp_min(1e-8)
