@@ -27,8 +27,9 @@ def main() -> None:
     ap.add_argument("--out", default="submissions/reference.csv")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--tta", default="none", choices=["none", "hflip", "flips"],
-                    help="average over mirrored views of each photograph too")
+    ap.add_argument("--tta", default=None, choices=["none", "hflip", "flips"],
+                    help="average over mirrored views of each photograph too; default: the checkpoint "
+                         "config's predict.tta, else none")
     a = ap.parse_args()
 
     preds, sub = [], None
@@ -41,7 +42,8 @@ def main() -> None:
             raise SystemExit(f"{len(missing)} test photographs are not resized yet; "
                              f"run python -m src.prepare first")
         dl = DataLoader(photos(cfg, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
-        preds.append(predict(model, dl, cfg["train"]["amp"], tta=a.tta))
+        tta = a.tta or cfg.get("predict", {}).get("tta", "none")
+        preds.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)
