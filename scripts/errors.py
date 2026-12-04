@@ -41,6 +41,11 @@ def oof(folders: list[str], raw: str) -> pd.DataFrame:
     meta = pd.read_csv(Path(raw) / "train.csv").set_index("image_id")
     t = t.join(meta[["family", "lang", "size_pt", "layout_id", "page_id", "photographer"]])
     t["err"] = t["pred"] - t[TARGET]
+    # native-resolution edge steepness and the test-mix weight (scripts/sharpness.py), when computed
+    sharp, weights = Path("data/work/sharpness.csv"), Path("data/work/test_weights.csv")
+    if sharp.exists() and weights.exists():
+        t = t.join(pd.read_csv(sharp).query("split == 'train'").set_index("image_id")["edge"])
+        t = t.join(pd.read_csv(weights).set_index("image_id")["w"])
     return t
 
 
@@ -55,6 +60,9 @@ def slices(t: pd.DataFrame) -> dict[str, pd.DataFrame]:
                       ("size_pt", t["size_pt"])]:
         g = t.groupby(key, observed=True)["err"]
         out[name] = pd.DataFrame({"n": g.size(), "rmse": g.apply(rmse), "bias": g.mean()})
+    if "edge" in t:      # how sharp the ink is at 2048 px; the test set has twice the training share below 1.5
+        g = t.groupby(pd.cut(t["edge"], [0, 1.0, 1.5, 2.0, 3.0, 5.0, np.inf]), observed=True)["err"]
+        out["edge (native sharpness)"] = pd.DataFrame({"n": g.size(), "rmse": g.apply(rmse), "bias": g.mean()})
     return out
 
 
@@ -84,7 +92,9 @@ def main() -> None:
         sets.append(("B", oof(a.against, a.raw)))
     for label, t in sets:
         folders = a.folders if label == "A" else a.against
-        print(f"\n=== {label}: {', '.join(folders)}  out-of-fold RMSE {rmse(t['err']):.4f} on {len(t)} photographs")
+        tw = (f", test-weighted {np.sqrt(np.sum(t['w'] * t['err'] ** 2) / np.sum(t['w'])):.4f}"
+              if "w" in t else "")
+        print(f"\n=== {label}: {', '.join(folders)}  out-of-fold RMSE {rmse(t['err']):.4f}{tw} on {len(t)} photographs")
     sl = [slices(t) for _, t in sets]
     for name in sl[0]:
         table = sl[0][name].round(4)

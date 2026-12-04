@@ -97,6 +97,14 @@ def main() -> None:
     else:
         k = int(a.fold)
         tr, va = df[df["fold"] != k], df[df["fold"] == k]
+        # split.train_fraction (a learning-curve measurement, never a submission): train on that share of
+        # the fold's training layouts only, both languages of a layout together, the validation unchanged
+        frac = float(cfg["split"].get("train_fraction", 1.0))
+        if frac < 1.0:
+            layouts = np.sort(tr["layout_id"].unique())
+            keep = np.random.default_rng(cfg["seed"] + k).choice(layouts, max(1, round(frac * len(layouts))), replace=False)
+            tr = tr[tr["layout_id"].isin(keep)]
+            print(f"train_fraction {frac}: {len(keep)} of {len(layouts)} training layouts")
     # Pseudo-labelled test photographs join the training rows when the config
     # names them (src/data.py, pseudo_table); never the validation rows.
     tr = tr.assign(split="train", weight=1.0)
