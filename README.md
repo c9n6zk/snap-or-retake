@@ -189,6 +189,7 @@ single seed is not a result.
 | `src/prepare.py` | the resize cache (`cache_size` 1024, or 2048 for the originals copied unchanged) |
 | `scripts/folds.sh`, `scripts/oof.py`, `scripts/tta_val.py`, `scripts/blend.py` | the four folds of a config, their pooled RMSE, the same with TTA, ensembles |
 | `scripts/sanity.py`, `scripts/check_submission.py`, `scripts/check_env.py`, `scripts/check_lab6.py` | the checks |
+| `scripts/errors.py` | where a model is wrong: errors by label, family, language, type size, the share a per-page or per-photographer bias explains, the worst photographs; two experiments side by side |
 | `kaggle/` | the Kaggle T4 lane: push a config, fetch its results |
 | `pseudo/` | the fold models' test predictions and the pseudo-label files built from them |
 | `EXPERIMENTS.md` | the log: every change, its reason, its four folds, kept or not |
