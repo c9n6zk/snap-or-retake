@@ -1,0 +1,43 @@
+# Candidate on top of row 17 (configs/convnext_small_768_rect_pl.yaml): train.epochs 12 -> 16. With the 1628 pseudo-labelled
+# test photographs the training set is 2.2 times the size, and rows 1 and 4 showed the reference network wanted more epochs
+# when it still improved at the end; the cosine schedule just stretches. One change (the training).
+# Kaggle: kaggle/push.sh configs/convnext_small_768_rect_pl_ep16.yaml models/convnext_small_768_rect_pl_ep16
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the long side of what the network sees
+  pseudo: pseudo/blend2_fold{fold}.csv   # the test photographs with predicted labels join the training rows (row 15)
+  pseudo_weight: 0.5             # a pseudo-labelled photograph counts half a real one in the loss
+  aspect: 0.75                   # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_small           # smallcnn (the reference) | resnet18/34/50 | efficientnet_b0, efficientnet_v2_s | convnext_tiny, convnext_small
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the last stage and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 16                     # row 17: 12; the pseudo-labelled test photographs doubled the training rows, so each epoch is twice as long already, but the schedule still ends in 12
+  batch_size: 16
+  accumulate: 2                  # the 16 as two batches of 8 with the gradients summed (memory of a 15 GB T4)
+  lr: 1.0e-3                     # the head's learning rate
+  backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4 (lab 6: ConvNeXt-tiny with lr 3.0e-4)
+  weight_decay: 0.01
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
+  num_workers: 4
+
+predict:
+  tta: hflip                     # the mean over the photograph and its left-right mirror (row 10)
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
