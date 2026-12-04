@@ -30,7 +30,7 @@ train:
   weight_decay: 0.01             # the reference: 0.05
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
   max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
-  amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
+  amp: false                     # full precision: in float16 (Kaggle's T4) EfficientNet-V2's activations overflow and the scaled steps are skipped, the check could not overfit a batch (0.049 -> 0.036); bfloat16 on the Mac was fine
   num_workers: 4
 
 predict:

@@ -8,6 +8,7 @@ torchvision's ImageNet weights (hub/checkpoints/*.pth), so that no download is n
 (the four *_val.csv, logs and checkpoints, the out-of-fold RMSE) land in /kaggle/working/out, for
 `kaggle kernels output`.
 """
+import atexit
 import glob
 import os
 import shutil
@@ -23,6 +24,19 @@ JOB = {"config": "configs/convnext_tiny_768_rect.yaml", "out": "models/convnext_
 
 WORK = Path("/kaggle/working")
 REPO = WORK / "repo"
+
+
+@atexit.register
+def leave_only_out() -> None:
+    """Whatever happens, only out/ stays in /kaggle/working: kernels output fetches all of it,
+    and the repository copy with its resized photographs and the weights cache is a gigabyte."""
+    dst = WORK / "out"
+    dst.mkdir(exist_ok=True)
+    for f in WORK.glob("fold*.log"):
+        shutil.copy(f, dst)
+        f.unlink()
+    shutil.rmtree(REPO, ignore_errors=True)
+    shutil.rmtree(WORK / ".cache", ignore_errors=True)
 
 
 def find(name: str) -> str:
@@ -116,12 +130,8 @@ if sorted(JOB["folds"]) == [0, 1, 2, 3]:
     for f in Path("submissions").glob(f"{name}*.csv"):
         shutil.copy(f, dst / "submissions")
 
-# 7. everything worth downloading into out/, and nothing else left behind (kernels output fetches all of /kaggle/working)
-for f in list(Path(out).glob("*")) + list(WORK.glob("fold*.log")) + [config]:
+# 7. everything worth downloading into out/ (leave_only_out removes the rest at exit)
+for f in list(Path(out).glob("*")) + [config]:
     shutil.copy(f, dst)
 os.chdir(WORK)
-shutil.rmtree(REPO, ignore_errors=True)
-shutil.rmtree(WORK / ".cache", ignore_errors=True)
-for f in WORK.glob("fold*.log"):
-    f.unlink()
 print("done:", sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file()), flush=True)
