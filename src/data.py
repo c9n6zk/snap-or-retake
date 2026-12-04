@@ -79,8 +79,10 @@ def canvas(size: int, aspect: float = 1.0) -> tuple[int, int]:
     return size, int(round(size * aspect))
 
 
-def letterbox(path: Path, size: int, aspect: float = 1.0) -> np.ndarray:
+def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False) -> np.ndarray:
     """The photograph as grey uint8 of shape canvas(size, aspect): scaled to fit, centred on mid-grey.
+    With `color`, RGB uint8 of shape (height, width, 3) instead: the ImageNet networks were trained on
+    colour, and the paper's tint, a yellow lamp or a blue shadow are information the grey copy drops.
 
     Area averaging when shrinking, so that fine blur survives the resize as
     well as it can; that blur is what the label is mostly about. Grey, as in
@@ -92,17 +94,19 @@ def letterbox(path: Path, size: int, aspect: float = 1.0) -> np.ndarray:
     label does not depend on which way the phone was held, because the OCR
     pipeline rectified the page before reading it (lab 1).
     """
-    im = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    im = cv2.imread(str(path), cv2.IMREAD_COLOR if color else cv2.IMREAD_GRAYSCALE)
+    if color:
+        im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
     H, W = canvas(size, aspect)
     if W < H and im.shape[1] > im.shape[0]:
         im = np.ascontiguousarray(np.rot90(im))
-    h, w = im.shape
+    h, w = im.shape[:2]
     s = min(H / h, W / w)
     if s != 1.0:
         im = cv2.resize(im, (round(w * s), round(h * s)),
                         interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
-        h, w = im.shape
-    out = np.full((H, W), GREY, np.uint8)
+        h, w = im.shape[:2]
+    out = np.full((H, W, 3) if color else (H, W), GREY, np.uint8)
     top, left = (H - h) // 2, (W - w) // 2
     out[top:top + h, left:left + w] = im
     return out
@@ -124,8 +128,9 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
-                 crop_min: float = 1.0, weights=None):
+                 crop_min: float = 1.0, weights=None, color: bool = False):
         self.paths = list(paths)
+        self.color = color
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         # a weight per photograph for the loss: 1 for a real training row, less for a
         # pseudo-labelled test photograph (src/loss.py); None means all 1
@@ -137,8 +142,8 @@ class Photos(Dataset):
         return len(self.paths)
 
     def __getitem__(self, i: int):
-        x = letterbox(self.paths[i], self.size, self.aspect)
-        if self.augment:
+        x = letterbox(self.paths[i], self.size, self.aspect, self.color)
+        if self.augment:                        # the same moves on (H, W) and on (H, W, 3)
             H, W = canvas(self.size, self.aspect)
             if np.random.rand() < 0.5:
                 x = x[:, ::-1]
@@ -147,16 +152,17 @@ class Photos(Dataset):
             if self.crop_min < 1.0:
                 h, w = (int(round(n * np.random.uniform(self.crop_min, 1.0))) for n in (H, W))
                 top, left = np.random.randint(0, H - h + 1), np.random.randint(0, W - w + 1)
-                out = np.full((H, W), GREY, np.uint8)
+                out = np.full(x.shape, GREY, np.uint8)
                 oy, ox = np.random.randint(0, H - h + 1), np.random.randint(0, W - w + 1)
                 out[oy:oy + h, ox:ox + w] = x[top:top + h, left:left + w]
                 x = out
             s = self.max_shift
             if s:
-                pad = np.pad(x, s, constant_values=GREY)
+                pad = np.pad(x, [(s, s), (s, s)] + [(0, 0)] * (x.ndim - 2), constant_values=GREY)
                 dy, dx = np.random.randint(0, 2 * s + 1, size=2)
                 x = pad[dy:dy + H, dx:dx + W]
-        x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
+        x = np.ascontiguousarray(x)
+        x = torch.from_numpy(x.transpose(2, 0, 1) if x.ndim == 3 else x[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         w = torch.tensor(self.weights[i]) if self.weights is not None else torch.tensor(1.0)
         return x, y, w
@@ -173,7 +179,7 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     return Photos([cache_path(cfg, s, i) for s, i in zip(splits, image_ids, strict=True)], targets,
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
-                  crop_min=t.get("crop_min", 1.0), weights=weights)
+                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False))
 
 
 def pseudo_table(cfg: dict, fold: str) -> pd.DataFrame | None:

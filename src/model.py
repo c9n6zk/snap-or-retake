@@ -118,8 +118,10 @@ class PretrainedCNN(nn.Module):
         return self
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them
-        x = (x.expand(-1, 3, -1, -1) - self.rgb_mean) / self.rgb_std
+        # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them, or (N, 3, H, W) in colour
+        if x.shape[1] == 1:
+            x = x.expand(-1, 3, -1, -1)
+        x = (x - self.rgb_mean) / self.rgb_std
         f = self.tail(self.trunk(x))
         f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
         return self.head(self.drop(f)).squeeze(1)
