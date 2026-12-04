@@ -44,5 +44,6 @@ table, marked "no", and the next step builds on the last one that did.
 
 **Environment note (2026-12-03).** From row 9 on, the Mac runs torch 2.15 natively with bfloat16 on the GPU (`src/config.py`, `amp_dtype`); rows 0–8 ran torch 2.4.1 in full precision. Row 8's config rerun in the new environment gives 0.1424 (folds 0.1283, 0.1408, 0.1650, 0.1289; `models/resnet18_bb03_768_t215`) against the logged 0.1405: single folds move by up to 0.011 between the two, the pooled score by 0.002, which is the size of a seed change (lab 4). The row-8 checkpoint itself gives identical predictions in full precision under torch 2.15, and within 0.002 in bfloat16.
 
-**Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
-checkpoint `<path or link>`.
+**Selected submission:** step 23, `submissions/blend_small_pl_s42_s7_s11_tta.csv` (Kaggle submission 59341628,
+2026-12-04), public RMSE 0.1255; the checkpoints are the twelve fold models of the three seeds, the assets of the
+GitHub release `v1.0` of this repository, listed with their sizes and SHA-256 checksums in the README.

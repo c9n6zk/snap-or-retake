@@ -95,8 +95,8 @@ waits for it and brings the checkpoints, validation files and test predictions b
 
 **From the released checkpoints.** The checkpoints behind the submission are the fold models of
 the seeds listed in `EXPERIMENTS.md` under *Selected submission*, 4 per seed, about 198 MB each;
-their download links and SHA-256 checksums are in that section. Put each seed's four `.pt` files
-into `models/<seed folder>/` and run:
+their download links and SHA-256 checksums are in [The checkpoints](#the-checkpoints) below. Put each
+seed's four `.pt` files into `models/<seed folder>/` and run:
 
 ```bash
 for s in convnext_small_768_rect_pl convnext_small_768_rect_pl_s7 convnext_small_768_rect_pl_s11; do
@@ -133,6 +133,32 @@ committed; to regenerate them, train rows 13 and 14 (`configs/convnext_tiny_768_
 (`python -m src.predict <checkpoint> --tta hflip --out pseudo/<name>_fold<k>.csv`) and average the
 two models per fold. A run on one GPU differs from the logged numbers by the usual device and seed
 noise (about 0.002 of out-of-fold RMSE).
+
+## The checkpoints
+
+The twelve fold models behind the selected submission are the assets of the GitHub release
+[`v1.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v1.0) of this repository
+(`https://github.com/c9n6zk/snap-or-retake/releases/download/v1.0/<file>`), about 189 MB each. Download each into the folder in the first column and check
+it against its SHA-256 (`shasum -a 256 <file>`); then the commands of the previous section rebuild
+the submission.
+
+| file | bytes | SHA-256 |
+|---|---|---|
+| `models/convnext_small_768_rect_pl/convnext_small_768_fold0_seed42.pt` | 197,952,287 | `b79760aeb5a61c4548ea13b6fba51e252a3f46a67b969454b6b81f6380befc56` |
+| `models/convnext_small_768_rect_pl/convnext_small_768_fold1_seed42.pt` | 197,952,287 | `069d0263ea15b145d604935a9129fee225c9df0ef0fef786e137cea16b023a9c` |
+| `models/convnext_small_768_rect_pl/convnext_small_768_fold2_seed42.pt` | 197,952,287 | `1b7a688ff22361eb4968fb3cce7af838082126fa833f9dd380d0345caadb40ae` |
+| `models/convnext_small_768_rect_pl/convnext_small_768_fold3_seed42.pt` | 197,952,287 | `2c7248b6abd5c833f12cfc40af16e46b47894f4b8928da0f9be77588feed3f35` |
+| `models/convnext_small_768_rect_pl_s7/convnext_small_768_fold0_seed7.pt` | 197,951,937 | `9dc9f84aada508bac58880798860edbec0b83bd4bf33f265941d79570f3ddb70` |
+| `models/convnext_small_768_rect_pl_s7/convnext_small_768_fold1_seed7.pt` | 197,951,937 | `24a6ee00e80df73742eb4c28ef0cef411332fdcfb36540ae9aed058e65d87abd` |
+| `models/convnext_small_768_rect_pl_s7/convnext_small_768_fold2_seed7.pt` | 197,951,937 | `f55cc14073b46224747b473048b0ad64b202614eeb882adf8076c73661be0115` |
+| `models/convnext_small_768_rect_pl_s7/convnext_small_768_fold3_seed7.pt` | 197,951,937 | `272dd2b8e30f7e3a489f621a5b51aa402c05888fe30fbfc4e8fae87fe4dd0f77` |
+| `models/convnext_small_768_rect_pl_s11/convnext_small_768_fold0_seed11.pt` | 197,952,287 | `7b3e0b200992d1d914ce9e0a0ef7daeff22cb12ef48943955ad382874eb82be0` |
+| `models/convnext_small_768_rect_pl_s11/convnext_small_768_fold1_seed11.pt` | 197,952,287 | `25ba9a529dcac03728a18006044fd0757294db8bc369402a25b6c57b46838e41` |
+| `models/convnext_small_768_rect_pl_s11/convnext_small_768_fold2_seed11.pt` | 197,952,287 | `c277857bc22a19f9650c22371d7ac751fbfa4b4048ef58062019d58820461be1` |
+| `models/convnext_small_768_rect_pl_s11/convnext_small_768_fold3_seed11.pt` | 197,952,287 | `7d33b11136cab9a3360937d02dd2c2ab57ddc184a2894272b646ddc9f081e774` |
+
+Each checkpoint holds its config, so `src.predict` rebuilds the network and the input size from
+the file alone; the three seeds' configs are in `configs/` as listed above.
 
 ## Validating a change
 
