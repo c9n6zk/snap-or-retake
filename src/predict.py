@@ -17,7 +17,7 @@ import numpy as np
 from torch.utils.data import DataLoader
 
 from src.data import TARGET, cache_path, photos, test_table
-from src.evaluate import predict
+from src.evaluate import predict, predict_sizes
 from src.model import load_checkpoint
 
 
@@ -30,6 +30,9 @@ def main() -> None:
     ap.add_argument("--tta", default=None, choices=["none", "hflip", "flips"],
                     help="average over mirrored views of each photograph too; default: the checkpoint "
                          "config's predict.tta, else none")
+    ap.add_argument("--sizes", type=int, nargs="*", default=None,
+                    help="input sizes to average over (multi-scale TTA); default: the checkpoint config's "
+                         "predict.sizes, else the training size only")
     a = ap.parse_args()
 
     preds, sub = [], None
@@ -41,9 +44,14 @@ def main() -> None:
         if missing:
             raise SystemExit(f"{len(missing)} test photographs are not resized yet; "
                              f"run python -m src.prepare first")
-        dl = DataLoader(photos(cfg, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
         tta = a.tta or cfg.get("predict", {}).get("tta", "none")
-        preds.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
+        sizes = a.sizes or cfg.get("predict", {}).get("sizes")
+        if sizes:
+            preds.append(predict_sizes(model, cfg, "test", sub["image_id"], sizes, cfg["train"]["amp"], tta,
+                                       a.batch_size, a.workers))
+        else:
+            dl = DataLoader(photos(cfg, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
+            preds.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)

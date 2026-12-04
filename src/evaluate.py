@@ -35,5 +35,22 @@ def predict(model: nn.Module, loader, amp: bool = True, tta: str = "none") -> np
     return torch.cat(out).numpy()
 
 
+def predict_sizes(model: nn.Module, cfg: dict, split: str, image_ids, sizes, amp: bool = True,
+                  tta: str = "none", batch_size: int = 16, num_workers: int = 4) -> np.ndarray:
+    """The mean of the predictions at several input sizes (the long side of the canvas), each with
+    `tta`: multi-scale test-time augmentation. The photograph is letterboxed again at every size, so
+    the network sees the same page at slightly different scales, and the mean cancels part of the
+    noise of one scale. Each photograph is still predicted on its own."""
+    from torch.utils.data import DataLoader
+
+    from src.data import photos
+    out = []
+    for size in sizes:
+        c = {**cfg, "data": {**cfg["data"], "image_size": int(size)}}
+        dl = DataLoader(photos(c, split, image_ids), batch_size=batch_size, num_workers=num_workers)
+        out.append(predict(model, dl, amp, tta))
+    return np.mean(out, axis=0)
+
+
 def rmse(y: np.ndarray, p: np.ndarray) -> float:
     return float(np.sqrt(np.mean((np.asarray(y) - np.asarray(p)) ** 2)))

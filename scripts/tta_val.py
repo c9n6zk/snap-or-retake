@@ -18,7 +18,7 @@ from torch.utils.data import DataLoader
 
 from src.config import load_config
 from src.data import TARGET, assign_folds, photos, train_table
-from src.evaluate import predict, rmse
+from src.evaluate import predict, predict_sizes, rmse
 from src.model import load_checkpoint
 
 
@@ -26,14 +26,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folder", help="models/<name>: the four fold checkpoints")
     ap.add_argument("--config", help="a config whose predict.tta names the mode (the step's config)")
-    ap.add_argument("--tta", choices=["hflip", "flips"], help="overrides the config's predict.tta")
+    ap.add_argument("--tta", choices=["none", "hflip", "flips"], help="overrides the config's predict.tta")
+    ap.add_argument("--sizes", type=int, nargs="*", help="input sizes to average over (multi-scale TTA); "
+                                                        "default: the config's predict.sizes, else the training size")
     ap.add_argument("--out", required=True)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
-    tta = a.tta or (load_config(a.config).get("predict", {}).get("tta") if a.config else None)
-    if tta not in ("hflip", "flips"):
-        raise SystemExit("give --tta, or --config with predict.tta set to hflip or flips")
+    step = load_config(a.config).get("predict", {}) if a.config else {}
+    tta = a.tta or step.get("tta", "none")
+    sizes = a.sizes or step.get("sizes")
+    if tta == "none" and not sizes:
+        raise SystemExit("give --tta or --sizes, or --config with predict.tta or predict.sizes")
 
     checkpoints = sorted(p for p in Path(a.folder).glob("*_fold?_*.pt"))
     if len(checkpoints) != 4:
@@ -45,13 +49,17 @@ def main() -> None:
         df = train_table(cfg)
         df["fold"] = assign_folds(df, cfg["split"]["column"], cfg["split"]["n_folds"])
         va = df[df["fold"] == int(str(ck).split("_fold")[1][0])]
-        dl = DataLoader(photos(cfg, "train", va["image_id"], va[TARGET]), batch_size=a.batch_size,
-                        num_workers=a.workers)
-        p = predict(model, dl, cfg["train"]["amp"], tta=tta)
+        if sizes:
+            p = predict_sizes(model, cfg, "train", va["image_id"], sizes, cfg["train"]["amp"], tta,
+                              a.batch_size, a.workers)
+        else:
+            dl = DataLoader(photos(cfg, "train", va["image_id"], va[TARGET]), batch_size=a.batch_size,
+                            num_workers=a.workers)
+            p = predict(model, dl, cfg["train"]["amp"], tta=tta)
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / (ck.stem + "_val.csv"), index=False)
         ok = res["eval_ok"] == 1
-        print(f"{ck.name}: tta {tta}, validation RMSE {rmse(res.loc[ok, TARGET], res.loc[ok, 'pred']):.4f} "
+        print(f"{ck.name}: tta {tta}{' sizes ' + str(sizes) if sizes else ''}, validation RMSE {rmse(res.loc[ok, TARGET], res.loc[ok, 'pred']):.4f} "
               f"on {int(ok.sum())} photographs (eval_ok)")
 
 
