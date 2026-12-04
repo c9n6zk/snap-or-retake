@@ -81,6 +81,8 @@ print("weights on hand:", sorted(p.name for p in checkpoints.iterdir()), flush=T
 # 4. the config for this machine: fewer loader workers, two runs share four CPU cores
 cfg = yaml.safe_load(open(JOB["config"], encoding="utf-8"))
 cfg["train"]["num_workers"] = JOB.get("num_workers", 2)
+if str(cfg["model"].get("name", "")).startswith("timm/"):   # the version the laptop runs (requirements.txt)
+    subprocess.run("pip install -q timm==1.0.20", shell=True, check=True)
 config = Path(JOB["config"]).with_name(Path(JOB["config"]).stem + "_kaggle.yaml")
 yaml.safe_dump(cfg, open(config, "w", encoding="utf-8"), sort_keys=False)
 sh("nvidia-smi --query-gpu=name,memory.total --format=csv")

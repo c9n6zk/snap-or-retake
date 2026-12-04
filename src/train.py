@@ -77,7 +77,8 @@ def main() -> None:
     d, t = cfg["data"], cfg["train"]
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
-    name = f"{cfg['model'].get('name', 'smallcnn')}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
+    # timm/<name> networks: the slash would make a folder of the file name
+    name = f"{cfg['model'].get('name', 'smallcnn').replace('/', '_')}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
