@@ -41,7 +41,7 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, grad_scaler, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, photos, pseudo_table, train_table, worker_init
+from src.data import TARGET, Photos, assign_folds, photos, pseudo_table, to_device, train_table, worker_init
 from src.evaluate import predict, rmse
 from src.loss import loss_fn
 from src.model import build_model
@@ -164,7 +164,7 @@ def main() -> None:
         for i, (x, y, w) in enumerate(train_dl):
             if i >= steps * accumulate:             # a leftover part-batch at the end: skipped, as drop_last would
                 break
-            x, y, w = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True), w.to(dev, non_blocking=True)
+            x, y, w = to_device(x, dev), y.to(dev, non_blocking=True), w.to(dev, non_blocking=True)
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):

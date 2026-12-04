@@ -6,6 +6,7 @@ import torch
 import torch.nn as nn
 
 from src.config import autocast, device
+from src.data import mirror, to_device
 from src.loss import to_prediction
 
 
@@ -28,9 +29,9 @@ def predict(model: nn.Module, loader, amp: bool = True, tta: str = "none") -> np
     model.to(dev).eval()
     out = []
     for x, *_ in loader:
-        x = x.to(dev, non_blocking=True)
+        x = to_device(x, dev)
         with autocast(dev, amp):
-            views = [to_prediction(model(x.flip(dims) if dims else x)) for dims in TTA[tta]]
+            views = [to_prediction(model(mirror(x, dims) if dims else x)) for dims in TTA[tta]]
         out.append(torch.stack(views).mean(0).cpu())
     return torch.cat(out).numpy()
 

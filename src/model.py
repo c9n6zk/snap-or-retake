@@ -112,6 +112,7 @@ class PretrainedCNN(nn.Module):
         # random weights its first predictions were off by 0.1-0.2; rows 6-10 were
         # trained with that tiny random start, a difference of the size of a seed)
         p = min(max(float(prior), 1e-3), 1 - 1e-3)
+        self._prior = p
         nn.init.zeros_(self.head.weight)
         nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
 
@@ -127,7 +128,8 @@ class PretrainedCNN(nn.Module):
             part.eval()
         return self
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def features(self, x: torch.Tensor) -> torch.Tensor:
+        """The pooled feature vector of a batch of images: (N, 2·width), or (N, 3·width) with attention pooling."""
         # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them, or (N, 3, H, W) in colour
         if x.shape[1] == 1:
             x = x.expand(-1, 3, -1, -1)
@@ -137,7 +139,38 @@ class PretrainedCNN(nn.Module):
         if self.pooling == "attn":
             a = torch.softmax(self.attn(f).flatten(1).float(), dim=1)           # (N, H*W), sums to 1
             pooled.append((f.flatten(2).float() * a.unsqueeze(1)).sum(2).to(f.dtype))
-        f = torch.cat(pooled, dim=1)
+        return torch.cat(pooled, dim=1)
+
+    def forward(self, x) -> torch.Tensor:
+        if isinstance(x, dict):                 # a two-view model: see TwoViewCNN
+            raise TypeError("this network takes one image; a config with data.tiles needs model.views: two")
+        return self.head(self.drop(self.features(x))).squeeze(1)
+
+
+class TwoViewCNN(PretrainedCNN):
+    """The page twice: the whole page letterboxed (the global view, as PretrainedCNN sees it) and n
+    windows of it at native resolution (the tiles, src/data.py `tiles`), through the same backbone.
+
+    The global view says what the page is and how much of it is damaged, torn or cut off; the
+    tiles say how sharp the ink is where it matters, which a page scaled to 768 px no longer
+    shows (the error analysis: most of the error is between shots of one page by one person).
+    The head sees the global feature vector, the mean over the tiles of their feature vectors and
+    the maximum over the tiles (the sharpest and the blurriest window both count).
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        width = self.head.in_features                                   # 2·C or 3·C, per view
+        self.head = nn.Linear(3 * width, 1)
+        nn.init.zeros_(self.head.weight)
+        nn.init.constant_(self.head.bias, math.log(self._prior / (1 - self._prior)))
+
+    def forward(self, x) -> torch.Tensor:
+        g = self.features(x["global"])                                  # (N, F)
+        t = x["tiles"]                                                  # (N, n, C, s, s)
+        n = t.shape[1]
+        ft = self.features(t.flatten(0, 1)).view(t.shape[0], n, -1)     # (N, n, F)
+        f = torch.cat([g, ft.mean(1), ft.amax(1)], dim=1)
         return self.head(self.drop(f)).squeeze(1)
 
 
@@ -148,9 +181,10 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     name = m.get("name", "smallcnn")
     if name == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
-    return PretrainedCNN(name, pretrained=pretrained and m.get("pretrained", True),
-                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
-                         pooling=m.get("pooling", "meanmax"))
+    cls = TwoViewCNN if m.get("views", "one") == "two" else PretrainedCNN
+    return cls(name, pretrained=pretrained and m.get("pretrained", True),
+               freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
+               pooling=m.get("pooling", "meanmax"))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:

@@ -22,7 +22,10 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=8)
     a = ap.parse_args()
     cfg = load_config(a.config) if a.config else load_config()
-    raw, size = Path(cfg["data"]["raw"]), cfg["data"]["cache_size"]
+    raw = Path(cfg["data"]["raw"])
+    sizes = [cfg["data"]["cache_size"]]
+    if cfg["data"].get("tiles"):                   # the tiles come from a native-resolution cache
+        sizes.append(cfg["data"]["tiles"].get("cache_size", 2048))
 
     jobs = []
     for split, df in (("train", train_table(cfg)), ("test", test_table(cfg))):
@@ -30,10 +33,11 @@ def main() -> None:
         if missing:
             raise SystemExit(f"{len(missing)} {split} photographs are missing from {raw / split}, "
                              f"e.g. {missing[0]}.jpg")
-        todo = [(raw / split / f"{i}.jpg", cache_path(cfg, split, i), size)
-                for i in df["image_id"] if not cache_path(cfg, split, i).exists()]
-        print(f"{split}: {len(df)} photographs, {len(todo)} to resize")
-        jobs += todo
+        for size in sizes:
+            todo = [(raw / split / f"{i}.jpg", cache_path(cfg, split, i, size), size)
+                    for i in df["image_id"] if not cache_path(cfg, split, i, size).exists()]
+            print(f"{split} at {size} px: {len(df)} photographs, {len(todo)} to resize")
+            jobs += todo
 
     with ThreadPoolExecutor(a.workers) as ex:
         for n, _ in enumerate(ex.map(lambda j: resize_photo(*j), jobs), 1):

@@ -32,8 +32,10 @@ import time
 
 import numpy as np
 import torch
+from torch.utils.data import default_collate
 
 from src.config import autocast, device, grad_scaler, load_config, seed_everything
+from src.data import to_device
 from src.data import TARGET, cache_path, photos, train_table
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
@@ -49,7 +51,7 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
         sys.exit(f"{paths[0]} is missing: run python -m src.prepare first")
     ds = photos(cfg, "train", rows["image_id"], rows[TARGET])
     x, y, _ = zip(*(ds[i] for i in range(n)), strict=True)
-    return torch.stack(x), torch.stack(y), float(df[TARGET].mean())
+    return default_collate(list(x)), torch.stack(y), float(df[TARGET].mean())
 
 
 def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.nn.Module:
@@ -103,7 +105,7 @@ def main() -> None:
     dev = device()
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
-    x, y = x.to(dev), y.to(dev)
+    x, y = to_device(x, dev), y.to(dev)
     print(f"{a.n} photographs at {cfg['data']['image_size']} px, on {dev.type}")
     failed = []
 

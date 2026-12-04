@@ -49,8 +49,9 @@ def assign_folds(df: pd.DataFrame, column: str, n_folds: int) -> np.ndarray:
 
 # ------------------------------------------------------------------ images
 
-def cache_path(cfg: dict, split: str, image_id: str) -> Path:
-    return Path(cfg["data"]["work"]) / f"{split}_{cfg['data']['cache_size']}" / f"{image_id}.jpg"
+def cache_path(cfg: dict, split: str, image_id: str, cache_size: int | None = None) -> Path:
+    size = cache_size or cfg["data"]["cache_size"]
+    return Path(cfg["data"]["work"]) / f"{split}_{size}" / f"{image_id}.jpg"
 
 
 def resize_photo(src: Path, dst: Path, size: int) -> None:
@@ -112,8 +113,44 @@ def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False) -
     return out
 
 
+def tiles(path: Path, n: int, size: int, color: bool = False, random: bool = False, margin: float = 0.1,
+          flip: bool = False) -> np.ndarray:
+    """`n` windows of `size` x `size` pixels cut from the photograph at its native resolution, as
+    uint8 (n, size, size) (or (n, size, size, 3) in colour): the fine blur and noise that a page
+    scaled to 768 px no longer shows. The windows come from the middle of the photograph (a
+    `margin` of its height and width left out on every side, where the page's surroundings
+    usually are): at random places for training, on a regular grid for prediction, so that two
+    predictions of one photograph are the same. A photograph smaller than the window is padded
+    with grey. `flip` mirrors every window left-right (the training augmentation).
+    """
+    im = cv2.imread(str(path), cv2.IMREAD_COLOR if color else cv2.IMREAD_GRAYSCALE)
+    if color:
+        im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
+    h, w = im.shape[:2]
+    pad = [(0, max(0, size - h)), (0, max(0, size - w))] + [(0, 0)] * (im.ndim - 2)
+    if pad[0][1] or pad[1][1]:
+        im = np.pad(im, pad, constant_values=GREY)
+        h, w = im.shape[:2]
+    y0, y1 = int(h * margin), max(int(h * margin), h - size - int(h * margin))
+    x0, x1 = int(w * margin), max(int(w * margin), w - size - int(w * margin))
+    if random:
+        ys = np.random.randint(y0, y1 + 1, size=n)
+        xs = np.random.randint(x0, x1 + 1, size=n)
+    else:
+        rows = int(np.ceil(np.sqrt(n)))
+        cols = int(np.ceil(n / rows))
+        grid = [(int(y), int(x)) for y in np.linspace(y0, y1, rows) for x in np.linspace(x0, x1, cols)]
+        ys, xs = zip(*grid[:n], strict=False)
+    out = np.stack([im[y:y + size, x:x + size] for y, x in zip(ys, xs, strict=True)])
+    return out[:, :, ::-1] if flip else out
+
+
 class Photos(Dataset):
     """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
+
+    With `tiles` ((n, size, path of the native-resolution cache)), each item is a dict instead:
+    "global", the letterboxed page as above, and "tiles", n windows of the page at native
+    resolution as (n, 1, size, size), cut by `tiles()`.
 
     With `augment`, each photograph is mirrored left-right with probability
     1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation);
@@ -128,9 +165,10 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
-                 crop_min: float = 1.0, weights=None, color: bool = False):
+                 crop_min: float = 1.0, weights=None, color: bool = False, tiles=None):
         self.paths = list(paths)
         self.color = color
+        self.tiles = tiles                      # None, or (n, size, [native-resolution path per photograph])
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         # a weight per photograph for the loss: 1 for a real training row, less for a
         # pseudo-labelled test photograph (src/loss.py); None means all 1
@@ -163,6 +201,13 @@ class Photos(Dataset):
                 x = pad[dy:dy + H, dx:dx + W]
         x = np.ascontiguousarray(x)
         x = torch.from_numpy(x.transpose(2, 0, 1) if x.ndim == 3 else x[None]).float().div_(255)
+        if self.tiles is not None:
+            n, size, native = self.tiles
+            t = tiles(native[i], n, size, self.color, random=self.augment,
+                      flip=bool(self.augment and np.random.rand() < 0.5))
+            t = np.ascontiguousarray(t)
+            t = torch.from_numpy(t.transpose(0, 3, 1, 2) if t.ndim == 4 else t[:, None]).float().div_(255)
+            x = {"global": x, "tiles": t}
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         w = torch.tensor(self.weights[i]) if self.weights is not None else torch.tensor(1.0)
         return x, y, w
@@ -176,10 +221,29 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     `split` may also be a list with one entry per photograph ("train" or "test")."""
     d, t = cfg["data"], cfg["train"]
     splits = [split] * len(image_ids) if isinstance(split, str) else list(split)
-    return Photos([cache_path(cfg, s, i) for s, i in zip(splits, image_ids, strict=True)], targets,
+    pairs = list(zip(splits, image_ids, strict=True))
+    tl = None
+    if d.get("tiles"):                      # data.tiles: {n: 4, size: 384, cache_size: 2048}
+        tl = (int(d["tiles"]["n"]), int(d["tiles"]["size"]),
+              [cache_path(cfg, s, i, d["tiles"].get("cache_size", 2048)) for s, i in pairs])
+    return Photos([cache_path(cfg, s, i) for s, i in pairs], targets,
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
-                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False))
+                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl)
+
+
+def to_device(x, dev: torch.device):
+    """A batch to the device: a tensor, or the dict of tensors of a two-view model."""
+    if isinstance(x, dict):
+        return {k: v.to(dev, non_blocking=True) for k, v in x.items()}
+    return x.to(dev, non_blocking=True)
+
+
+def mirror(x, dims):
+    """The left-right (or top-bottom) mirror of a batch, tensor or dict, for test-time augmentation."""
+    if isinstance(x, dict):
+        return {k: v.flip(dims) for k, v in x.items()}
+    return x.flip(dims)
 
 
 def pseudo_table(cfg: dict, fold: str) -> pd.DataFrame | None:
