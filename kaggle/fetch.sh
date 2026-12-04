@@ -23,7 +23,12 @@ mkdir -p "$out"
 if [ -d "$tmp/out" ]; then
     find "$tmp/out" -maxdepth 1 -type f -exec cp {} "$out/" \;
     if [ -d "$tmp/out/tta" ]; then mkdir -p "${out}_tta" && cp "$tmp/out/tta/"*_val.csv "${out}_tta/"; fi
-    if [ -d "$tmp/out/submissions" ]; then mkdir -p submissions && cp "$tmp/out/submissions/"*.csv submissions/; fi
+    if [ -d "$tmp/out/submissions" ]; then
+        mkdir -p submissions pseudo
+        for f in "$tmp/out/submissions/"*.csv; do
+            case "$(basename "$f")" in *_fold[0-3].csv) cp "$f" pseudo/ ;; *) cp "$f" submissions/ ;; esac
+        done
+    fi
 fi
 ls "$out"
 python3 - "$tmp" <<'PY'

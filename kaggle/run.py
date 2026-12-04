@@ -126,6 +126,11 @@ if sorted(JOB["folds"]) == [0, 1, 2, 3]:
         (dst / "tta").mkdir(exist_ok=True)
         for f in Path(f"{out}_tta").glob("*_val.csv"):
             shutil.copy(f, dst / "tta")
+    # each fold model's own test predictions (with TTA): the honest source of a next
+    # pseudo-label round, since fold k's model never saw fold k's photographs
+    for ck in sorted(Path(out).glob("*_fold?_*.pt")):
+        k = str(ck).split("_fold")[1][0]
+        sh(f"python -m src.predict {ck} --tta {tta} --out submissions/{name}_fold{k}.csv")
     (dst / "submissions").mkdir(exist_ok=True)
     for f in Path("submissions").glob(f"{name}*.csv"):
         shutil.copy(f, dst / "submissions")
