@@ -28,7 +28,10 @@ def rmse(df: pd.DataFrame) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folder", help="models/<name>, the --out folder of the four fold runs")
-    files = sorted(Path(ap.parse_args().folder).glob("*_val.csv"))
+    ap.add_argument("--weights", help="data/work/test_weights.csv (scripts/sharpness.py): also the RMSE with "
+                                      "each photograph weighted to the test set's mix of sharp and soft")
+    a = ap.parse_args()
+    files = sorted(Path(a.folder).glob("*_val.csv"))
     if len(files) != 4:
         sys.exit(f"expected exactly 4 *_val.csv files, found {len(files)}: {[f.name for f in files]}")
 
@@ -43,6 +46,10 @@ def main() -> None:
     if pooled["image_id"].duplicated().any():
         sys.exit("a photograph is in two folds: the files do not come from one experiment's four folds")
     print(f"out-of-fold RMSE {rmse(pooled):.4f} on {len(pooled)} photographs")
+    if a.weights:
+        w = pooled["image_id"].map(pd.read_csv(a.weights).set_index("image_id")["w"]).fillna(1.0)
+        wr = float(np.sqrt(np.sum(w * (pooled["pred"] - pooled[TARGET]) ** 2) / np.sum(w)))
+        print(f"test-weighted out-of-fold RMSE {wr:.4f}")
 
 
 if __name__ == "__main__":

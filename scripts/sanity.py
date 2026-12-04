@@ -63,7 +63,8 @@ def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.
     return model.to(dev)
 
 
-def train_steps(model, x, y, steps: int, lr: float, backbone_lr: float, amp: bool, dev) -> list[float]:
+def train_steps(model, x, y, steps: int, lr: float, backbone_lr: float, amp: bool, dev,
+                kind: str = "mse") -> list[float]:
     """Train on this one batch only: AdamW with the config's learning rates (the head at `lr`, a
     pretrained backbone at lr x backbone_lr), no weight decay, no schedule; the loss before every step.
 
@@ -79,14 +80,14 @@ def train_steps(model, x, y, steps: int, lr: float, backbone_lr: float, amp: boo
     for _ in range(steps):
         with autocast(dev, amp):
             logit = model(x)
-        loss = loss_fn(logit, y)
+        loss = loss_fn(logit, y, kind=kind)       # the config's training loss (train.loss)
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         scaler.step(opt)
         scaler.update()
-        losses.append(loss.item())
+        losses.append(loss_fn(logit.detach(), y).item())   # judged by the squared error, whose minimum is 0
     return losses
 
 

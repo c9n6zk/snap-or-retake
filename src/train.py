@@ -100,6 +100,13 @@ def main() -> None:
     # Pseudo-labelled test photographs join the training rows when the config
     # names them (src/data.py, pseudo_table); never the validation rows.
     tr = tr.assign(split="train", weight=1.0)
+    # data.sample_weights (scripts/sharpness.py): each training photograph counts as much as its kind is
+    # common in the test set (domain adaptation on the test pixels); the validation rows are never weighted
+    if cfg["data"].get("sample_weights"):
+        sw = pd.read_csv(cfg["data"]["sample_weights"]).set_index("image_id")["w"]
+        tr["weight"] = tr["image_id"].map(sw).fillna(1.0).to_numpy()
+        print(f"sample weights from {cfg['data']['sample_weights']}: "
+              f"{tr['weight'].min():.2f} to {tr['weight'].max():.2f}, mean {tr['weight'].mean():.2f}")
     pseudo = pseudo_table(cfg, a.fold)
     if pseudo is not None:
         tr = pd.concat([tr, pseudo.assign(split="test")], ignore_index=True)
@@ -172,9 +179,10 @@ def main() -> None:
                 logit = model(x)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
-            loss = loss_fn(logit, y, w)
+            loss = loss_fn(logit, y, w, t.get("loss", "mse"))
             scaler.scale(loss / accumulate).backward()
-            losses.append(loss.item())
+            # the squared error for the log whatever the training loss (train_rmse stays an RMSE)
+            losses.append(loss.item() if t.get("loss", "mse") == "mse" else loss_fn(logit.detach(), y, w).item())
             if (i + 1) % accumulate:
                 continue
             scaler.unscale_(opt)
