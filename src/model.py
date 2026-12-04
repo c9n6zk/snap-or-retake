@@ -88,11 +88,21 @@ class PretrainedCNN(nn.Module):
     """An ImageNet network with its classifier replaced by lab 4's head: one logit."""
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
-                 dropout: float = 0.0, prior: float = 0.5):
+                 dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax"):
         super().__init__()
         self.trunk, self.tail, width = split_backbone(arch, pretrained)
         self.drop = nn.Dropout(dropout)
-        self.head = nn.Linear(2 * width, 1)
+        # pooling "meanmax": lab 4's head, the mean and the maximum over positions. "attn": a third
+        # vector too, the mean weighted by a learned attention over positions (a 1 x 1 convolution
+        # and a softmax over the map), so that the head can look at where the damage is relative
+        # to the text instead of the average or the worst response anywhere; starts at zero,
+        # which is the plain mean, and learns where to look.
+        self.pooling = pooling
+        if pooling == "attn":
+            self.attn = nn.Conv2d(width, 1, 1)
+            nn.init.zeros_(self.attn.weight)
+            nn.init.zeros_(self.attn.bias)
+        self.head = nn.Linear((3 if pooling == "attn" else 2) * width, 1)
         self.register_buffer("rgb_mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("rgb_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
 
@@ -123,7 +133,11 @@ class PretrainedCNN(nn.Module):
             x = x.expand(-1, 3, -1, -1)
         x = (x - self.rgb_mean) / self.rgb_std
         f = self.tail(self.trunk(x))
-        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
+        pooled = [f.mean((2, 3)), f.amax((2, 3))]
+        if self.pooling == "attn":
+            a = torch.softmax(self.attn(f).flatten(1).float(), dim=1)           # (N, H*W), sums to 1
+            pooled.append((f.flatten(2).float() * a.unsqueeze(1)).sum(2).to(f.dtype))
+        f = torch.cat(pooled, dim=1)
         return self.head(self.drop(f)).squeeze(1)
 
 
@@ -135,7 +149,8 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     if name == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
     return PretrainedCNN(name, pretrained=pretrained and m.get("pretrained", True),
-                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior)
+                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
+                         pooling=m.get("pooling", "meanmax"))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
