@@ -116,6 +116,13 @@ dst = WORK / "out"
 dst.mkdir(exist_ok=True)
 name = Path(out).name
 tta = cfg.get("predict", {}).get("tta", "none")
+if JOB["folds"] == ["all"]:
+    # the final model of a recipe: trained on every photograph, nothing left to validate on; its
+    # test predictions (with the config's TTA) are what gets submitted
+    ck = next(Path(out).glob("*_foldall_*.pt"))
+    sh(f"python -m src.predict {ck} --tta {tta} --out submissions/{name}_all.csv")
+    (dst / "submissions").mkdir(exist_ok=True)
+    shutil.copy(f"submissions/{name}_all.csv", dst / "submissions")
 if sorted(JOB["folds"]) == [0, 1, 2, 3]:
     sh(f"python scripts/oof.py {out}")
     sh(f"python -m src.predict {out}/*_fold?_*.pt --tta none --out submissions/{name}.csv")

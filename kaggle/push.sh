@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # The four folds of a config on Kaggle's two T4 GPUs, from the laptop:
 #
-#     kaggle/push.sh configs/<name>.yaml models/<name> [kernel-slug]
+#     kaggle/push.sh configs/<name>.yaml models/<name> [kernel-slug] [folds]
+#
+# folds: "0,1,2,3" (default, the four fold runs and their out-of-fold RMSE) or "all" (one run on
+# every photograph: the final model of the recipe, with its test predictions).
 #
 # 1. uploads the committed code (git HEAD: src/, configs/, scripts/, kaggle/; never data, models or
 #    .env) as a new version of the private Kaggle dataset $CODE_DATASET (created on first use);
@@ -15,6 +18,7 @@ cd "$(dirname "$0")/.."
 config=${1:?usage: kaggle/push.sh configs/<name>.yaml models/<name> [kernel-slug]}
 out=${2:?usage: kaggle/push.sh configs/<name>.yaml models/<name> [kernel-slug]}
 slug=${3:-snap-$(basename "$config" .yaml | tr '_' '-')}
+folds=${4:-0,1,2,3}          # "all": one run on every photograph, the final model of the recipe
 . kaggle/kaggle.env
 KAGGLE=${KAGGLE:-kaggle}
 CODE_DATASET=${CODE_DATASET:-snap-code}
@@ -38,11 +42,12 @@ sleep 30     # a new version takes a moment to become usable as an input
 
 # 2. the kernel
 mkdir -p "$tmp/kernel"
-python3 - "$config" "$out" "$tmp/kernel/run.py" <<'PY'
+python3 - "$config" "$out" "$tmp/kernel/run.py" "$folds" <<'PY'
 import re, sys
-config, out, dst = sys.argv[1:]
+config, out, dst, folds = sys.argv[1:]
+folds = '["all"]' if folds == "all" else "[" + ", ".join(folds.split(",")) + "]"
 src = open("kaggle/run.py", encoding="utf-8").read()
-job = f'JOB = {{"config": "{config}", "out": "{out}",\n       "folds": [0, 1, 2, 3], "num_workers": 2}}   # <- written by kaggle/push.sh'
+job = f'JOB = {{"config": "{config}", "out": "{out}",\n       "folds": {folds}, "num_workers": 2}}   # <- written by kaggle/push.sh'
 src, n = re.subn(r'JOB = \{.*?\}   # <- written by kaggle/push.sh', job, src, count=1, flags=re.S)
 assert n == 1
 open(dst, "w", encoding="utf-8").write(src)
