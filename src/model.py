@@ -69,11 +69,39 @@ class SmallCNN(nn.Module):
         return self.head(self.drop(f)).squeeze(1)
 
 
-def split_backbone(arch: str, pretrained: bool) -> tuple[nn.Module, nn.Module, int]:
+def scale_stem(conv: nn.Conv2d, f: int) -> nn.Conv2d:
+    """The network's first convolution for an input f times larger: kernel, stride and padding times f,
+    each weight spread over an f x f block and divided by f².
+
+    On an image f times larger it computes exactly what the original convolution computes on that
+    image averaged over f x f blocks (an area downscale), so the network starts as the pretrained one
+    at the lower resolution. Every layer after it sees maps of the same size as before (the page, the
+    receptive fields, the compute), and only the first layer sees the finer pixels and can learn to use
+    them: fine blur needs pixels, but a whole network at 1024 or 1536 px lost the sharp photographs
+    (ConvNeXt-tiny 1024, ResNet-18 1536)."""
+    new = nn.Conv2d(conv.in_channels, conv.out_channels, tuple(k * f for k in conv.kernel_size),
+                    stride=tuple(s * f for s in conv.stride), padding=tuple(p * f for p in conv.padding),
+                    bias=conv.bias is not None)
+    with torch.no_grad():
+        new.weight.copy_(conv.weight.repeat_interleave(f, 2).repeat_interleave(f, 3) / f ** 2)
+        if conv.bias is not None:
+            new.bias.copy_(conv.bias)
+    return new
+
+
+def split_backbone(arch: str, pretrained: bool, stem_scale: int = 1) -> tuple[nn.Module, nn.Module, int]:
     """A torchvision ImageNet network cut in two: the trunk, the last stage(s), and the width of the output.
 
-    ResNets (lab 6), and the EfficientNet and ConvNeXt families (extra E3)."""
+    ResNets (lab 6), and the EfficientNet and ConvNeXt families (extra E3). With `stem_scale` f > 1 the
+    first convolution takes an input f times larger (`scale_stem`)."""
     net = getattr(models, arch)(weights="DEFAULT" if pretrained else None)   # None: random weights
+    if stem_scale > 1:
+        if arch.startswith("resnet"):
+            net.conv1 = scale_stem(net.conv1, stem_scale)
+        elif arch.startswith(("efficientnet", "convnext")):
+            net.features[0][0] = scale_stem(net.features[0][0], stem_scale)
+        else:
+            raise ValueError(f"stem_scale is not implemented for {arch!r}")
     if arch.startswith("resnet"):
         trunk = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool,
                               net.layer1, net.layer2, net.layer3)
@@ -88,9 +116,9 @@ class PretrainedCNN(nn.Module):
     """An ImageNet network with its classifier replaced by lab 4's head: one logit."""
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
-                 dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax"):
+                 dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax", stem_scale: int = 1):
         super().__init__()
-        self.trunk, self.tail, width = split_backbone(arch, pretrained)
+        self.trunk, self.tail, width = split_backbone(arch, pretrained, stem_scale)
         self.drop = nn.Dropout(dropout)
         # pooling "meanmax": lab 4's head, the mean and the maximum over positions. "attn": a third
         # vector too, the mean weighted by a learned attention over positions (a 1 x 1 convolution
@@ -188,7 +216,7 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     cls = TwoViewCNN if m.get("views", "one") == "two" else PretrainedCNN
     return cls(name, pretrained=pretrained and m.get("pretrained", True),
                freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
-               pooling=m.get("pooling", "meanmax"))
+               pooling=m.get("pooling", "meanmax"), stem_scale=int(m.get("stem_scale", 1)))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
