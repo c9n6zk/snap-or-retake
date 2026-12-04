@@ -161,6 +161,10 @@ class TwoViewCNN(PretrainedCNN):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         width = self.head.in_features                                   # 2·C or 3·C, per view
+        # LayerNorm over the concatenated vector: the maxima over tiles of a ResNet's ReLU
+        # features are tens, the global view's means are below one, and a 3·F-wide head on raw
+        # scales saturated the sigmoid in Adam's first steps (the check could not overfit a batch)
+        self.norm = nn.LayerNorm(3 * width)
         self.head = nn.Linear(3 * width, 1)
         nn.init.zeros_(self.head.weight)
         nn.init.constant_(self.head.bias, math.log(self._prior / (1 - self._prior)))
@@ -170,7 +174,7 @@ class TwoViewCNN(PretrainedCNN):
         t = x["tiles"]                                                  # (N, n, C, s, s)
         n = t.shape[1]
         ft = self.features(t.flatten(0, 1)).view(t.shape[0], n, -1)     # (N, n, F)
-        f = torch.cat([g, ft.mean(1), ft.amax(1)], dim=1)
+        f = self.norm(torch.cat([g, ft.mean(1), ft.amax(1)], dim=1).float())
         return self.head(self.drop(f)).squeeze(1)
 
 
