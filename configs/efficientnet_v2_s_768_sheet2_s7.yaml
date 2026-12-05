@@ -1,0 +1,38 @@
+# configs/efficientnet_v2_s_768_sheet2.yaml (row 45) with seed 7, a member of the ensemble.
+seed: 7
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/sheet2         # the rectified sheets, written by src.prepare with data.sheet
+  cache_size: 1448               # height of the rectified A4 (1024 x 1448)
+  sheet: models/sheet/heat.pt    # the heatmap corner detector that rectifies them (python -m src.sheet train)
+  image_size: 768                # the long side of what the network sees
+  aspect: 0.7071                 # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: efficientnet_v2_s        # smallcnn (the reference) | resnet18/34/50 | efficientnet_b0, efficientnet_v2_s | convnext_tiny, convnext_small
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the last stage and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  accumulate: 2                  # the 16 as two batches of 8 with the gradients summed (memory of a 15 GB T4 in full precision)
+  lr: 1.0e-3                     # the head's learning rate
+  backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4 (lab 6: ConvNeXt-tiny with lr 3.0e-4)
+  weight_decay: 0.01
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on the Mac (fine for EfficientNet-V2); on a T4 set false: float16 overflows (row 16)
+  num_workers: 4
+
+predict:
+  tta: hflip                     # the mean over the photograph and its left-right mirror (row 10)
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
