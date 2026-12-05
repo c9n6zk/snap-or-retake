@@ -1,4 +1,4 @@
-# Row 39 candidate: the submitted recipe (configs/convnext_small_768_rect_pl.yaml, row 17) on the sheet rectified to a
+# A step candidate: the submitted recipe (configs/convnext_small_768_rect_pl.yaml, row 17) on the sheet rectified to a
 # flat A4 (src/sheet.py, data.sheet), if row 38 shows that ResNet-18 gains from it.
 # Kaggle: kaggle/push.sh configs/convnext_small_768_sheet_pl.yaml models/convnext_small_768_sheet_pl
 seed: 42
