@@ -202,6 +202,14 @@ def main() -> None:
     # Loss scaling is needed only for float16 (Kaggle's T4); everywhere else the
     # scaler is disabled and these calls are plain backward(), clip and step.
     scaler = grad_scaler(dev, t["amp"])
+    # train.ema: an exponential moving average of the weights (and BatchNorm statistics), updated after every
+    # step; the average is what is validated, saved and used for prediction. The validation curves jump from
+    # epoch to epoch and averaging seeds always helped (rows 9, 23): the error is largely variance, and the
+    # average of the last few hundred steps' weights is a cheap ensemble within one run. 0.995: about 200 steps.
+    ema = (torch.optim.swa_utils.AveragedModel(
+        model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(float(t["ema"])), use_buffers=True)
+        if t.get("ema") else None)
+    final = (lambda: ema.module) if ema is not None else (lambda: model)
 
     log = []
     for epoch in range(1, t["epochs"] + 1):
@@ -237,6 +245,8 @@ def main() -> None:
             scaler.step(opt)
             scaler.update()
             sched.step()
+            if ema is not None:
+                ema.update_parameters(model)
             opt.zero_grad(set_to_none=True)
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
@@ -244,7 +254,7 @@ def main() -> None:
         row = {"epoch": epoch, "train_rmse": math.sqrt(np.mean(losses)),
                "seconds": round(time.time() - start)}
         if val_dl is not None:
-            row["val_rmse"] = rmse(va[TARGET], predict(model, val_dl, t["amp"]))
+            row["val_rmse"] = rmse(va[TARGET], predict(final(), val_dl, t["amp"]))
         log.append(row)
         tracking.log({**row, "lr": sched.get_last_lr()[0]})
         print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}"
@@ -257,7 +267,7 @@ def main() -> None:
     # network and image size from the checkpoint alone.
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    torch.save({"config": cfg, "state_dict": model.state_dict(), "fold": a.fold},
+    torch.save({"config": cfg, "state_dict": final().state_dict(), "fold": a.fold},
                out / f"{name}.pt")
     pd.DataFrame(log).to_csv(out / f"{name}_log.csv", index=False)
     summary = {}
@@ -265,7 +275,7 @@ def main() -> None:
         # One row per validation photograph: label, prediction and the columns
         # you need for error analysis. Pool the four folds' files for the
         # out-of-fold RMSE in EXPERIMENTS.md.
-        p = predict(model, val_dl, t["amp"])
+        p = predict(final(), val_dl, t["amp"])
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / f"{name}_val.csv", index=False)
         # The reported score leaves out the 47 photographs with eval_ok = 0,
