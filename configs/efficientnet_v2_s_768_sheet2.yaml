@@ -1,5 +1,5 @@
 # A different family for the ensemble on the rectified sheet: configs/efficientnet_v2_s_768_rect.yaml (row 16) reading
-# data/work/sheet2 (row 40). Full precision on CUDA (amp: false, see row 16); the Mac runs it.
+# data/work/sheet2 (row 40). Runs on the Mac in bfloat16.
 seed: 42
 
 data:
@@ -29,7 +29,7 @@ train:
   weight_decay: 0.01
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
   max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
-  amp: false                     # full precision: in float16 (Kaggle's T4) EfficientNet-V2's activations overflow and the scaled steps are skipped; bfloat16 on the Mac was fine
+  amp: true                      # bfloat16 on the Mac (fine for EfficientNet-V2); on a T4 set false: float16 overflows (row 16)
   num_workers: 4
 
 predict:
