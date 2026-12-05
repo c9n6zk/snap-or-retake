@@ -1,0 +1,228 @@
+"""The sheet in a photograph: a corner detector, and the photograph rectified to a flat A4 with it.
+
+The course's labels were computed on the page rectified to a flat A4 (practices/001.md, section 3), and page detection
+and perspective rectification from the pixels are allowed at prediction time (practices/README.md, section 2). The
+markers are painted out, so the corners are learned: a ResNet-18 regresses the four corners of the sheet from the
+photograph, trained on the outlines that scripts/sheet_labels.py derives for the training photographs. Its output is a
+function of the one photograph and these frozen weights.
+
+    python -m src.sheet train   [--holdout 0]      # models/sheet/sheet.pt (with --holdout: the corner error on a fold)
+    python -m src.sheet rectify                    # data/work/sheet/{train,test}_1448/<id>.jpg
+"""
+from __future__ import annotations
+
+import argparse
+import math
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn as nn
+import torchvision
+from torch.utils.data import DataLoader, Dataset
+
+from src.config import device
+from src.data import assign_folds
+
+RAW = Path("data/raw")
+WORK = Path("data/work/sheet")
+SRC_CACHE = Path("data/work/reference")      # the detector reads the 1024 px copies
+SIZE = 384                                   # the detector's square input
+A4 = (1024, 1448)                            # width, height of the rectified page (about 125 dpi)
+MARGIN = 0.05                                # the rectified sheet keeps this much of its surroundings on each side
+MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def order(pts: np.ndarray) -> np.ndarray:
+    """Corners as top-left, top-right, bottom-right, bottom-left in the image: clockwise from the one nearest the origin."""
+    pts = np.asarray(pts, np.float32)
+    c = pts.mean(0)
+    p = pts[np.argsort(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))]
+    return np.roll(p, -int(np.argmin(p.sum(1))), axis=0)
+
+
+# ------------------------------------------------------------------ the detector
+
+class SheetNet(nn.Module):
+    """ImageNet ResNet-18; 8 outputs, the corners in the input's coordinates divided by its side."""
+
+    def __init__(self, pretrained: bool = True):
+        super().__init__()
+        w = torchvision.models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        self.net = torchvision.models.resnet18(weights=w)
+        self.net.fc = nn.Linear(512, 8)
+        nn.init.zeros_(self.net.fc.weight)
+        with torch.no_grad():
+            self.net.fc.bias.copy_(torch.tensor([0.2, 0.15, 0.8, 0.15, 0.8, 0.85, 0.2, 0.85]))
+
+    def forward(self, x):
+        return self.net(x)
+
+
+def letterbox_rgb(img: np.ndarray, size: int = SIZE) -> tuple[np.ndarray, float, int, int]:
+    """Scaled to fit a square, centred on grey; with the scale and offsets that map photograph pixels into it."""
+    h, w = img.shape[:2]
+    s = size / max(h, w)
+    im = cv2.resize(img, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    out = np.full((size, size, 3), 128, np.uint8)
+    top, left = (size - im.shape[0]) // 2, (size - im.shape[1]) // 2
+    out[top:top + im.shape[0], left:left + im.shape[1]] = im
+    return out, s, left, top
+
+
+def to_tensor(img: np.ndarray) -> torch.Tensor:
+    return torch.from_numpy(((img.astype(np.float32) / 255 - MEAN) / STD).transpose(2, 0, 1).copy())
+
+
+class Sheets(Dataset):
+    """Photographs (1024 px copies) with their corners as fractions of width and height."""
+
+    def __init__(self, ids, corners=None, augment: bool = False, split: str = "train"):
+        self.ids, self.corners, self.augment, self.split = list(ids), corners, augment, split
+        self.rng = np.random.default_rng()
+
+    def __len__(self):
+        return len(self.ids)
+
+    def __getitem__(self, i):
+        img = cv2.cvtColor(cv2.imread(str(SRC_CACHE / f"{self.split}_1024" / f"{self.ids[i]}.jpg")), cv2.COLOR_BGR2RGB)
+        h, w = img.shape[:2]
+        box, s, left, top = letterbox_rgb(img)
+        if self.corners is None:
+            return to_tensor(box), torch.zeros(8)
+        p = self.corners[i].reshape(4, 2) * [w, h] * s + [left, top]
+        if self.augment:
+            box, p = self._augment(box, p)
+        return to_tensor(box), torch.from_numpy((order(p) / SIZE).ravel().astype(np.float32))
+
+    def _augment(self, box, p):
+        r = self.rng
+        c = SIZE / 2
+        m = cv2.getRotationMatrix2D((c, c), float(r.choice([0, 90, 180, 270]) + r.uniform(-12, 12)), float(r.uniform(0.8, 1.1)))
+        m[:, 2] += r.uniform(-0.08, 0.08, 2) * SIZE
+        box = cv2.warpAffine(box, m, (SIZE, SIZE), borderValue=(128, 128, 128))
+        p = p @ m[:, :2].T + m[:, 2]
+        if r.random() < 0.5:
+            box, p = box[:, ::-1].copy(), np.column_stack([SIZE - 1 - p[:, 0], p[:, 1]])
+        box = np.clip(box.astype(np.float32) * r.uniform(0.7, 1.3) + r.uniform(-30, 30), 0, 255).astype(np.uint8)
+        return box, p
+
+
+def train(args) -> None:
+    torch.manual_seed(0)
+    dev = device()
+    lab = pd.read_csv(WORK / "corners.csv").merge(pd.read_csv(RAW / "train.csv")[["image_id", "group_strict"]])
+    corners = lab[[f"{a}{k}" for k in range(4) for a in "xy"]].to_numpy(np.float32)
+    fold = assign_folds(lab, "group_strict", 4)
+    tr = np.ones(len(lab), bool) if args.holdout < 0 else fold != args.holdout
+    dl = DataLoader(Sheets(lab.image_id[tr], corners[tr], augment=True), batch_size=32, shuffle=True,
+                    num_workers=8, persistent_workers=True, drop_last=True)
+    model = SheetNet().to(dev)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    steps = args.epochs * len(dl)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1, k / 100) * 0.5 * (1 + math.cos(math.pi * k / steps)))
+    for ep in range(args.epochs):
+        model.train()
+        tot = 0.0
+        for x, y in dl:
+            x, y = x.to(dev), y.to(dev)
+            loss = nn.functional.smooth_l1_loss(model(x), y, beta=0.02)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            sched.step()
+            tot += loss.item()
+        msg = f"epoch {ep + 1:2d} loss {tot / len(dl):.5f}"
+        if args.holdout >= 0 and (ep + 1) % 5 == 0:
+            va = ~tr
+            pred = corners_of(model, list(lab.image_id[va]), "train")
+            err = np.linalg.norm((pred - corners[va]).reshape(-1, 4, 2) * lab[["width", "height"]].to_numpy()[va, None, :]
+                                 / lab[["width", "height"]].to_numpy()[va].max(1)[:, None, None], axis=2)
+            msg += f"  held-out corner error: median {np.median(err) * 100:.2f} %, 90th {np.percentile(err, 90) * 100:.2f} % of the long side"
+        print(msg, flush=True)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), out)
+    print(f"-> {out}")
+
+
+@torch.no_grad()
+def corners_of(model: SheetNet, ids, split: str, batch: int = 32) -> np.ndarray:
+    """Predicted corners (top-left, top-right, bottom-right, bottom-left) as fractions of width and height."""
+    dev = next(model.parameters()).device
+    model.eval()
+    out = []
+    for k in range(0, len(ids), batch):
+        chunk = ids[k:k + batch]
+        imgs = [cv2.cvtColor(cv2.imread(str(SRC_CACHE / f"{split}_1024" / f"{i}.jpg")), cv2.COLOR_BGR2RGB) for i in chunk]
+        boxes = [letterbox_rgb(im) for im in imgs]
+        x = torch.stack([to_tensor(b[0]) for b in boxes]).to(dev)
+        p = model(x).float().cpu().numpy().reshape(-1, 4, 2) * SIZE
+        for im, (_, s, left, top), q in zip(imgs, boxes, p):
+            h, w = im.shape[:2]
+            out.append((order((q - [left, top]) / s) / [w, h]).ravel())
+    return np.array(out, np.float32)
+
+
+# ------------------------------------------------------------------ rectification
+
+def rectify(img: np.ndarray, corners: np.ndarray) -> np.ndarray:
+    """The photograph warped so that the sheet is an upright A4 filling the frame, a thin margin kept.
+
+    `corners` as fractions of width and height, clockwise from the top-left. The long sides become
+    vertical; whether the page ends up upside down is left open, as the label does not depend on it.
+    """
+    h, w = img.shape[:2]
+    q = corners.reshape(4, 2) * [w, h]
+    horiz = np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[3])
+    vert = np.linalg.norm(q[3] - q[0]) + np.linalg.norm(q[2] - q[1])
+    if horiz > vert:
+        q = np.roll(q, -1, axis=0)
+    W, H = A4
+    mx, my = MARGIN * W, MARGIN * H
+    dst = np.array([[mx, my], [W - mx, my], [W - mx, H - my], [mx, H - my]], np.float32)
+    m = cv2.getPerspectiveTransform(q.astype(np.float32), dst)
+    return cv2.warpPerspective(img, m, (W, H), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=(128, 128, 128))
+
+
+def cmd_rectify(args) -> None:
+    dev = device()
+    model = SheetNet(pretrained=False)
+    model.load_state_dict(torch.load(args.weights, map_location="cpu"))
+    model.to(dev)
+    for split, table in (("train", "train.csv"), ("test", "sample_submission.csv")):
+        ids = list(pd.read_csv(RAW / table).image_id)
+        c = corners_of(model, ids, split)
+        pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids).to_csv(
+            WORK / f"pred_{split}.csv", index=False)
+        dst = WORK / f"{split}_{A4[1]}"
+        dst.mkdir(parents=True, exist_ok=True)
+
+        def one(j):
+            img = cv2.imread(str(RAW / split / f"{ids[j]}.jpg"))
+            cv2.imwrite(str(dst / f"{ids[j]}.jpg"), rectify(img, c[j]), [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+        with ThreadPoolExecutor(12) as ex:
+            list(ex.map(one, range(len(ids))))
+        print(f"{split}: {len(ids)} rectified -> {dst}", flush=True)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("cmd", choices=["train", "rectify"])
+    p.add_argument("--holdout", type=int, default=-1)
+    p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--lr", type=float, default=5e-4)
+    p.add_argument("--out", default="models/sheet/sheet.pt")
+    p.add_argument("--weights", default="models/sheet/sheet.pt")
+    args = p.parse_args()
+    {"train": train, "rectify": cmd_rectify}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
