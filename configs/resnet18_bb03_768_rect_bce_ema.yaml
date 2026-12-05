@@ -1,8 +1,8 @@
-# Candidate on configs/resnet18_bb03_768_rect.yaml (0.1429, TTA 0.1417): an exponential moving average of the weights
-# (train.ema 0.995, about the last 200 steps; src/train.py), which is what gets validated, saved and predicts.
-# Why: the validation curves jump from epoch to epoch and every average of runs helped (rows 9, 23), so the error
-# is largely variance; an average over the last steps of one run is a cheap ensemble. One change.
-# scripts/folds.sh configs/resnet18_bb03_768_rect_ema.yaml models/resnet18_bb03_768_rect_ema
+# Candidate on configs/resnet18_bb03_768_rect_bce.yaml (row 29: TTA 0.1334): an exponential moving average of the weights
+# (train.ema 0.995, about the last 200 steps; src/train.py), which is what gets validated, saved and predicts. Why: the
+# validation curves jump from epoch to epoch and every average of runs helped (rows 9, 23, 30): the error is largely
+# variance, and an average over the last steps of one run is a cheap ensemble. One change.
+# scripts/folds.sh configs/resnet18_bb03_768_rect_bce_ema.yaml models/resnet18_bb03_768_rect_bce_ema
 
 seed: 42
 
@@ -25,6 +25,7 @@ model:
 
 train:
   epochs: 12
+  loss: bce                      # mse (default) | bce: cross-entropy on the logit, the label as a soft target
   batch_size: 16
   lr: 1.0e-3                     # the head's learning rate (resnet18.yaml: 3.0e-4)
   backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4, as in resnet18.yaml
