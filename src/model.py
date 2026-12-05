@@ -15,6 +15,9 @@ from torchvision import models
 # lab 6: the statistics the ImageNet networks were trained with, per RGB channel
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+# model.aux: the side outputs and their sizes (a standardised type size; two languages; five families)
+AUX_OUTPUTS = {"size_pt": 1, "lang": 2, "family": 5}
+AUX_CLASSES = {"lang": ["en", "hu"], "family": ["prose", "receipt", "sparse", "table", "twocol"]}
 
 
 def conv_block(c_in: int, c_out: int, stride: int = 1, kernel: int = 3) -> nn.Sequential:
@@ -131,7 +134,7 @@ class PretrainedCNN(nn.Module):
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
                  dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax", stem_scale: int = 1,
-                 drop_path: float = 0.1):
+                 drop_path: float = 0.1, aux: dict | None = None):
         super().__init__()
         self.trunk, self.tail, width = split_backbone(arch, pretrained, stem_scale, drop_path)
         self.drop = nn.Dropout(dropout)
@@ -146,6 +149,14 @@ class PretrainedCNN(nn.Module):
             nn.init.zeros_(self.attn.weight)
             nn.init.zeros_(self.attn.bias)
         self.head = nn.Linear((3 if pooling == "attn" else 2) * width, 1)
+        # model.aux: side outputs trained on the training metadata (forward_aux; train.py), never inputs: the
+        # type size, the language and the document family of the printed page, so that the features have to
+        # say how big the text is and what kind of page it is, which decides how much blur the OCR survives.
+        # The prediction (forward) does not use them; they start at zero.
+        self.aux = nn.ModuleDict({k: nn.Linear(self.head.in_features, AUX_OUTPUTS[k]) for k in (aux or {})})
+        for m in self.aux.values():
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
         self.register_buffer("rgb_mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
         self.register_buffer("rgb_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
 
@@ -183,6 +194,11 @@ class PretrainedCNN(nn.Module):
             a = torch.softmax(self.attn(f).flatten(1).float(), dim=1)           # (N, H*W), sums to 1
             pooled.append((f.flatten(2).float() * a.unsqueeze(1)).sum(2).to(f.dtype))
         return torch.cat(pooled, dim=1)
+
+    def forward_aux(self, x) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """The logit and the side outputs (model.aux), for training only."""
+        f = self.features(x)
+        return self.head(self.drop(f)).squeeze(1), {k: m(f) for k, m in self.aux.items()}
 
     def forward(self, x) -> torch.Tensor:
         if isinstance(x, dict):                 # a two-view model: see TwoViewCNN
@@ -232,7 +248,7 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     return cls(name, pretrained=pretrained and m.get("pretrained", True),
                freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
                pooling=m.get("pooling", "meanmax"), stem_scale=int(m.get("stem_scale", 1)),
-               drop_path=float(m.get("drop_path", 0.1)))
+               drop_path=float(m.get("drop_path", 0.1)), aux=m.get("aux"))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:

@@ -44,6 +44,7 @@ from src.config import autocast, device, grad_scaler, load_config, seed_everythi
 from src.data import TARGET, Photos, assign_folds, photos, pseudo_table, to_device, train_table, worker_init
 from src.evaluate import predict, rmse
 from src.loss import loss_fn
+from src.model import AUX_CLASSES
 from src.model import build_model
 from src.optim import lr_at, param_groups
 
@@ -58,6 +59,23 @@ def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
     idx = np.linspace(0, len(ds) - 1, min(n, len(ds))).astype(int)
     x = torch.stack([ds[i][0] for i in idx])
     return float(x.mean()), float(x.std())
+
+
+def aux_loss(side: dict, target: torch.Tensor, weights: dict) -> torch.Tensor:
+    """The weighted side losses (model.aux) over the photographs that have metadata: squared error on the
+    standardised type size, cross-entropy on the language and on the family."""
+    known = torch.isfinite(target[:, 0])
+    total = target.new_zeros(())
+    if not known.any():
+        return total
+    t = target[known]
+    for k, wk in weights.items():
+        out = side[k][known].float()
+        if k == "size_pt":
+            total = total + wk * ((out.squeeze(1) - t[:, 0]) ** 2).mean()
+        else:
+            total = total + wk * torch.nn.functional.cross_entropy(out, t[:, 1 if k == "lang" else 2].long())
+    return total
 
 
 def main() -> None:
@@ -137,9 +155,22 @@ def main() -> None:
     if t["batch_size"] % accumulate:
         raise SystemExit(f"train.batch_size {t['batch_size']} is not a multiple of train.accumulate {accumulate}")
 
+    # model.aux: side targets from the training metadata (never inputs; the prediction does not use them):
+    # the type size standardised over this run's training rows, the language and the family as class indices;
+    # NaN for the pseudo-labelled test photographs, which have no metadata
+    aux_w = cfg["model"].get("aux") or {}
+    if aux_w:
+        sz = tr["size_pt"].astype(float)
+        aux_cols = np.stack([((sz - sz.mean()) / sz.std()).to_numpy(),
+                             tr["lang"].map({c: i for i, c in enumerate(AUX_CLASSES["lang"])}).astype(float).to_numpy(),
+                             tr["family"].map({c: i for i, c in enumerate(AUX_CLASSES["family"])}).astype(float).to_numpy()], 1)
+        tr = tr.assign(aux_size=aux_cols[:, 0], aux_lang=aux_cols[:, 1], aux_family=aux_cols[:, 2])
+        print(f"side outputs {aux_w} on {int(np.isfinite(aux_cols[:, 0]).sum())} photographs")
+
     def loader(rows, augment):
+        aux = rows[["aux_size", "aux_lang", "aux_family"]].to_numpy() if aux_w and augment else None
         ds = photos(cfg, rows["split"] if "split" in rows else "train", rows["image_id"], rows[TARGET],
-                    augment=augment, weights=rows["weight"] if "weight" in rows else None)
+                    augment=augment, weights=rows["weight"] if "weight" in rows else None, aux=aux)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"] // accumulate if augment else t["batch_size"],
                           shuffle=augment, drop_last=augment,
@@ -177,20 +208,26 @@ def main() -> None:
         model.train()                               # BatchNorm uses batch statistics
         start, losses, steps = time.time(), [], len(train_dl) // accumulate
         opt.zero_grad(set_to_none=True)
-        for i, (x, y, w) in enumerate(train_dl):
+        for i, batch in enumerate(train_dl):
             if i >= steps * accumulate:             # a leftover part-batch at the end: skipped, as drop_last would
                 break
+            x, y, w = batch[:3]
             x, y, w = to_device(x, dev), y.to(dev, non_blocking=True), w.to(dev, non_blocking=True)
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):
-                logit = model(x)
+                if aux_w:
+                    logit, side = model.forward_aux(x)
+                else:
+                    logit = model(x)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
-            loss = loss_fn(logit, y, w, t.get("loss", "mse"))
+            main = loss_fn(logit, y, w, t.get("loss", "mse"))
+            loss = main + aux_loss(side, batch[3].to(dev), aux_w) if aux_w else main
             scaler.scale(loss / accumulate).backward()
-            # the squared error for the log whatever the training loss (train_rmse stays an RMSE)
-            losses.append(loss.item() if t.get("loss", "mse") == "mse" else loss_fn(logit.detach(), y, w).item())
+            # the squared error of the prediction for the log, whatever the training loss and the side
+            # outputs (train_rmse stays an RMSE)
+            losses.append(main.item() if t.get("loss", "mse") == "mse" else loss_fn(logit.detach(), y, w).item())
             if (i + 1) % accumulate:
                 continue
             scaler.unscale_(opt)

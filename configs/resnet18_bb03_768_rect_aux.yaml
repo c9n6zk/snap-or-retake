@@ -1,0 +1,43 @@
+# Candidate on configs/resnet18_bb03_768_rect.yaml (0.1429, TTA 0.1417): side outputs trained on the training metadata
+# (model.aux; src/model.py forward_aux, src/train.py aux_loss): the printed type size (standardised, squared error),
+# the language and the document family (cross-entropy), from the same pooled features as the prediction, at
+# small weights next to the main loss. Metadata as targets while training, never as inputs: the prediction is
+# still a function of the photograph and the weights only (practices/README.md, section 2; section 3 forbids
+# metadata as model input). Why: part of the error is per page (removing each layout's mean error takes the
+# ensemble from 0.1123 to 0.1078), Hungarian pages are worse than English (0.120 against 0.104), and blur
+# costs small type far more than large, so features that have to say how big the text is and what kind of
+# page it is should carry over to new pages better than features fitted to the label alone. One change.
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the long side of what the network sees
+  aspect: 0.75                   # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: resnet18                 # smallcnn (the reference) | resnet18 | resnet34 | resnet50
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only layer4 and the head learn) | backbone (only the head)
+  dropout: 0.0
+  aux: {size_pt: 0.02, lang: 0.01, family: 0.01}   # side outputs and their loss weights (training only)
+
+train:
+  epochs: 12
+  batch_size: 16
+  lr: 1.0e-3                     # the head's learning rate (resnet18.yaml: 3.0e-4)
+  backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4, as in resnet18.yaml
+  weight_decay: 0.01             # the reference: 0.05
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

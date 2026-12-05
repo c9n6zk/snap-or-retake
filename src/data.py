@@ -165,8 +165,11 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
-                 crop_min: float = 1.0, weights=None, color: bool = False, tiles=None):
+                 crop_min: float = 1.0, weights=None, color: bool = False, tiles=None, aux=None):
         self.paths = list(paths)
+        # model.aux side targets per photograph, (n, 3): standardised size, language, family index; NaN where
+        # unknown (pseudo-labelled test photographs). With them each item has a fourth element.
+        self.aux = None if aux is None else np.asarray(aux, np.float32)
         self.color = color
         self.tiles = tiles                      # None, or (n, size, [native-resolution path per photograph])
         self.targets = None if targets is None else np.asarray(targets, np.float32)
@@ -210,11 +213,13 @@ class Photos(Dataset):
             x = {"global": x, "tiles": t}
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         w = torch.tensor(self.weights[i]) if self.weights is not None else torch.tensor(1.0)
+        if self.aux is not None:
+            return x, y, w, torch.from_numpy(self.aux[i])
         return x, y, w
 
 
 def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False,
-           weights=None) -> Photos:
+           weights=None, aux=None) -> Photos:
     """The photographs of `image_ids` as the config's network sees them: from the config's resize
     cache, at its image size and canvas, augmented as it says. The one way train.py, predict.py
     and the checks build a dataset, so that they can never prepare an image differently.
@@ -229,7 +234,7 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     return Photos([cache_path(cfg, s, i) for s, i in pairs], targets,
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
-                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl)
+                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl, aux=aux)
 
 
 def to_device(x, dev: torch.device):

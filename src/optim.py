@@ -36,7 +36,7 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
     groups = []
     for is_head in (False, True):
         ps = [p for n, p in model.named_parameters()
-              if p.requires_grad and n.startswith("head.") == is_head]
+              if p.requires_grad and n.startswith(("head.", "aux.")) == is_head]
         rate = lr if is_head else lr * backbone_lr
         groups += [{"params": [p for p in ps if p.ndim > 1], "weight_decay": weight_decay, "lr": rate},
                    {"params": [p for p in ps if p.ndim <= 1], "weight_decay": 0.0, "lr": rate}]
