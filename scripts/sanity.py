@@ -121,7 +121,8 @@ def main() -> None:
     with torch.no_grad(), autocast(dev, amp):
         out = model(x)
     p = to_prediction(out)
-    report(out.shape == (a.n,) and bool(torch.isfinite(out).all()) and float(p.min()) >= 0 and float(p.max()) <= 1,
+    # the output is (n,), or (n, bins) for a distribution head
+    report(out.shape[0] == a.n and out.ndim in (1, 2) and bool(torch.isfinite(out).all()) and float(p.min()) >= 0 and float(p.max()) <= 1,
            "one forward pass", f"output shape {tuple(out.shape)}, predictions {float(p.min()):.3f} to {float(p.max()):.3f}")
 
     # 2. The loss before training against the loss of predicting the training mean.
@@ -137,7 +138,8 @@ def main() -> None:
     # the check is after is a network that cannot learn at all, a loss that
     # stays or rises).
     start = time.time()
-    losses = train_steps(model, x, y, a.steps, lr, backbone_lr, amp, dev)
+    kind = cfg["train"].get("loss", "mse")
+    losses = train_steps(model, x, y, a.steps, lr, backbone_lr, amp, dev, kind)
     report(losses[-1] < max(1e-3, losses[0] / 10), "overfit one batch",
            f"loss {losses[0]:.4f} -> {losses[-1]:.5f} in {a.steps} steps, {time.time() - start:.0f} s "
            f"(should end below 0.001, or at a tenth)")
@@ -146,7 +148,7 @@ def main() -> None:
     runs = []
     for _ in range(2):
         seed_everything(cfg["seed"])
-        runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, lr, backbone_lr, amp, dev))
+        runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, lr, backbone_lr, amp, dev, kind))
     gap = float(np.max(np.abs(np.subtract(*runs))))
     tol = 1e-6 if dev.type == "cpu" else 1e-4     # a GPU may add up in a different order between runs
     report(gap <= tol, "the same seed twice", f"largest difference of the losses {gap:.2e} (tolerance {tol:.0e})")

@@ -134,7 +134,7 @@ class PretrainedCNN(nn.Module):
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
                  dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax", stem_scale: int = 1,
-                 drop_path: float = 0.1, aux: dict | None = None):
+                 drop_path: float = 0.1, aux: dict | None = None, bins: int = 1):
         super().__init__()
         self.trunk, self.tail, width = split_backbone(arch, pretrained, stem_scale, drop_path)
         self.drop = nn.Dropout(dropout)
@@ -148,7 +148,8 @@ class PretrainedCNN(nn.Module):
             self.attn = nn.Conv2d(width, 1, 1)
             nn.init.zeros_(self.attn.weight)
             nn.init.zeros_(self.attn.bias)
-        self.head = nn.Linear((3 if pooling == "attn" else 2) * width, 1)
+        # model.bins > 1: a distribution over that many bins from 0 to 1 instead of one logit (src/loss.py)
+        self.head = nn.Linear((3 if pooling == "attn" else 2) * width, max(1, int(bins)))
         # model.aux: side outputs trained on the training metadata (forward_aux; train.py), never inputs: the
         # type size, the language and the document family of the printed page, so that the features have to
         # say how big the text is and what kind of page it is, which decides how much blur the OCR survives.
@@ -168,7 +169,20 @@ class PretrainedCNN(nn.Module):
         p = min(max(float(prior), 1e-3), 1 - 1e-3)
         self._prior = p
         nn.init.zeros_(self.head.weight)
-        nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+        if self.head.out_features == 1:
+            nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+        else:
+            # an exponential tilt over the bin centres whose mean is the prior, found by bisection
+            c = torch.linspace(0.0, 1.0, self.head.out_features)
+            lo, hi = -100.0, 100.0
+            for _ in range(100):
+                beta = (lo + hi) / 2
+                if float((torch.softmax(beta * c, 0) * c).sum()) < p:
+                    lo = beta
+                else:
+                    hi = beta
+            with torch.no_grad():
+                self.head.bias.copy_(beta * c)
 
         # TASK 2a: the parts that do not learn
         self.frozen = {"none": [], "trunk": [self.trunk],
@@ -248,7 +262,7 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     return cls(name, pretrained=pretrained and m.get("pretrained", True),
                freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
                pooling=m.get("pooling", "meanmax"), stem_scale=int(m.get("stem_scale", 1)),
-               drop_path=float(m.get("drop_path", 0.1)), aux=m.get("aux"))
+               drop_path=float(m.get("drop_path", 0.1)), aux=m.get("aux"), bins=int(m.get("bins", 1)))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:

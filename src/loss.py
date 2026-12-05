@@ -14,9 +14,30 @@ from __future__ import annotations
 import torch
 
 
+def centers(k: int, device=None) -> torch.Tensor:
+    """The k bin centres of a distribution head (model.bins), evenly from 0 to 1."""
+    return torch.linspace(0.0, 1.0, k, device=device)
+
+
 def to_prediction(out: torch.Tensor) -> torch.Tensor:
-    """The network's raw output as usability in [0, 1]: the sigmoid, in full precision."""
-    return torch.sigmoid(out.float())
+    """The network's raw output as usability in [0, 1], in full precision: the sigmoid of one logit, or, from a
+    distribution head (model.bins, k logits per photograph), the expected value of the softmax over the bins."""
+    out = out.float()
+    if out.ndim == 2:
+        return (torch.softmax(out, 1) * centers(out.shape[1], out.device)).sum(1)
+    return torch.sigmoid(out)
+
+
+def two_hot(y: torch.Tensor, k: int) -> torch.Tensor:
+    """The label as a distribution over k bins: split between the two nearest centres so that its mean is exactly
+    the label (0 and 1 included)."""
+    pos = y.float().clamp(0, 1) * (k - 1)
+    lo = pos.floor().long().clamp(max=k - 2)
+    frac = (pos - lo.float()).unsqueeze(1)
+    q = torch.zeros(y.shape[0], k, device=y.device)
+    q.scatter_(1, lo.unsqueeze(1), 1 - frac)
+    q.scatter_add_(1, (lo + 1).unsqueeze(1), frac)
+    return q
 
 
 def loss_fn(out: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None, kind: str = "mse") -> torch.Tensor:
@@ -26,6 +47,8 @@ def loss_fn(out: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None, k
     weighted mean of the squared errors, so that the scale of the loss, and of
     the gradient, stays that of the plain mean.
 
+    kind "dist" (with model.bins): cross-entropy of the bins against the two-hot label (see below).
+
     kind "bce" (train.loss): binary cross-entropy of the logit against the label as a soft target. Its
     minimum is also at the prediction equal to the expected label, so it estimates the same thing as MSE,
     but its gradient on the logit is (prediction - label), while MSE's is 2 (prediction - label) p (1 - p),
@@ -34,10 +57,15 @@ def loss_fn(out: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None, k
     """
     if kind == "bce":
         e = torch.nn.functional.binary_cross_entropy_with_logits(out.float(), y.float(), reduction="none")
+    elif kind == "dist":
+        # a distribution head (model.bins): cross-entropy against the two-hot label. Its minimum is the
+        # expected two-hot label, whose mean is the expected label, so the prediction still estimates what
+        # the RMSE wants; classification losses on binned targets ("Stop Regressing", Farebrother et al. 2024)
+        e = -(two_hot(y, out.shape[1]) * torch.log_softmax(out.float(), 1)).sum(1)
     elif kind == "mse":
         e = (to_prediction(out) - y) ** 2
     else:
-        raise ValueError(f"unknown train.loss {kind!r}: mse or bce")
+        raise ValueError(f"unknown train.loss {kind!r}: mse, bce or dist")
     if w is None:
         return e.mean()
     w = w.float()
