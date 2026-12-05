@@ -84,6 +84,8 @@ def main() -> None:
     ap.add_argument("--config", default=None)
     ap.add_argument("--seed", type=int, default=None, help="overrides the config's seed")
     ap.add_argument("--out", default="models/reference")
+    ap.add_argument("--exclude", type=int, default=None,
+                    help="a measurement: leave this fold out of training too (it is not validated on)")
     a = ap.parse_args()
 
     # --- 1. Config and seed. Every number that changes the result comes from
@@ -97,6 +99,8 @@ def main() -> None:
     # change something that is not in it (or pass another --out).
     # timm/<name> networks: the slash would make a folder of the file name
     name = f"{cfg['model'].get('name', 'smallcnn').replace('/', '_')}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
+    if a.exclude is not None:
+        name += f"_ex{a.exclude}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -115,6 +119,8 @@ def main() -> None:
     else:
         k = int(a.fold)
         tr, va = df[df["fold"] != k], df[df["fold"] == k]
+        if a.exclude is not None:               # a measurement: one more fold left out of training, not validated
+            tr = tr[tr["fold"] != a.exclude]
         # split.train_fraction (a learning-curve measurement, never a submission): train on that share of
         # the fold's training layouts only, both languages of a layout together, the validation unchanged
         frac = float(cfg["split"].get("train_fraction", 1.0))
