@@ -54,6 +54,8 @@ open(dst, "w", encoding="utf-8").write(src)
 PY
 sources="\"$KAGGLE_USER/$CODE_DATASET\", \"$TRAIN_DATASET\""
 [ -n "${WEIGHTS_DATASET:-}" ] && sources="$sources, \"$WEIGHTS_DATASET\""
+# a config that reads rectified sheets (data.sheet) needs the corner detector's weights: a dataset of their own
+grep -q "^  sheet:" "$config" && sources="$sources, \"${SHEET_DATASET:?data.sheet: set SHEET_DATASET in kaggle/kaggle.env}\""
 cat > "$tmp/kernel/kernel-metadata.json" <<JSON
 {
   "id": "$KAGGLE_USER/$slug",
