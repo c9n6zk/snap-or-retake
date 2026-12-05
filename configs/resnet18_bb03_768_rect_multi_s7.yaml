@@ -1,0 +1,41 @@
+# configs/resnet18_bb03_768_rect_multi.yaml with seed 7 (not a step)
+# Candidate on configs/resnet18_bb03_768_rect.yaml (TTA 0.1417; seed 7 0.1421): the head reads the trunk's earlier stages
+# too (model.pooling multi: the mean and maximum after layer1, layer2 and layer3, at strides 4, 8 and 16, each under its own
+# LayerNorm, next to layer4's mean and maximum; src/model.py). Why: sharpness and texture live in the early features,
+# while the last stage's are semantic and coarse; quality-assessment networks (HyperIQA, DBCNN, TOPIQ, multi-pooled
+# Inception features) read several levels. Unlike rows 26-27 the input stays at 768 px; what changes is where the head
+# looks. One change.
+
+seed: 7
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # the long side of what the network sees
+  aspect: 0.75                   # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: resnet18                 # smallcnn (the reference) | resnet18 | resnet34 | resnet50
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only layer4 and the head learn) | backbone (only the head)
+  dropout: 0.0
+  pooling: multi                 # meanmax (default) | attn | multi: the earlier stages pooled too (src/model.py)
+
+train:
+  epochs: 12
+  batch_size: 16
+  lr: 1.0e-3                     # the head's learning rate (resnet18.yaml: 3.0e-4)
+  backbone_lr: 0.3               # the backbone learns at lr x backbone_lr = 3.0e-4, as in resnet18.yaml
+  weight_decay: 0.01             # the reference: 0.05
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

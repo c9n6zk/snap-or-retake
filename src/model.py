@@ -17,6 +17,9 @@ IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 # model.aux: the side outputs and their sizes (a standardised type size; two languages; five families)
 AUX_OUTPUTS = {"size_pt": 1, "lang": 2, "family": 5}
+# pooling "multi": the trunk positions whose outputs are pooled as well (after layer1-3 of a ResNet; after the
+# stages 1-3 of a torchvision ConvNeXt, whose trunk interleaves stages and downsamplings; timm: stem, stages 0-2)
+TAPS = {"resnet18": [4, 5, 6], "resnet34": [4, 5, 6], "resnet50": [4, 5, 6], "convnext": [1, 3, 5]}
 AUX_CLASSES = {"lang": ["en", "hu"], "family": ["prose", "receipt", "sparse", "table", "twocol"]}
 
 
@@ -149,7 +152,21 @@ class PretrainedCNN(nn.Module):
             nn.init.zeros_(self.attn.weight)
             nn.init.zeros_(self.attn.bias)
         # model.bins > 1: a distribution over that many bins from 0 to 1 instead of one logit (src/loss.py)
-        self.head = nn.Linear((3 if pooling == "attn" else 2) * width, max(1, int(bins)))
+        # pooling "multi": the mean and maximum of the trunk's earlier stages too (strides 4/8/16 next to the last
+        # stage's 32), each under its own LayerNorm, joined before the head: sharpness and texture live in the early
+        # features, the last stage's are semantic and coarse (multi-level pooling as in HyperIQA, DBCNN, TOPIQ)
+        self.taps, extra = [], 0
+        if pooling == "multi":
+            self.taps = [1, 2, 3] if arch.startswith("timm/") else TAPS[arch.split("_")[0]]
+            with torch.no_grad():
+                h, widths = torch.zeros(1, 3, 64, 64), []
+                for i, block in enumerate(self.trunk):
+                    h = block(h)
+                    if i in self.taps:
+                        widths.append(h.shape[1])
+            self.level_norms = nn.ModuleList(nn.LayerNorm(2 * c) for c in widths)
+            extra = 2 * sum(widths)
+        self.head = nn.Linear((3 if pooling == "attn" else 2) * width + extra, max(1, int(bins)))
         # model.aux: side outputs trained on the training metadata (forward_aux; train.py), never inputs: the
         # type size, the language and the document family of the printed page, so that the features have to
         # say how big the text is and what kind of page it is, which decides how much blur the OCR survives.
@@ -202,8 +219,18 @@ class PretrainedCNN(nn.Module):
         if x.shape[1] == 1:
             x = x.expand(-1, 3, -1, -1)
         x = (x - self.rgb_mean) / self.rgb_std
-        f = self.tail(self.trunk(x))
-        pooled = [f.mean((2, 3)), f.amax((2, 3))]
+        early = []
+        if self.taps:
+            h = x
+            for i, block in enumerate(self.trunk):
+                h = block(h)
+                if i in self.taps:
+                    norm = self.level_norms[len(early)]
+                    early.append(norm(torch.cat([h.mean((2, 3)), h.amax((2, 3))], 1).float()).to(h.dtype))
+            f = self.tail(h)
+        else:
+            f = self.tail(self.trunk(x))
+        pooled = [f.mean((2, 3)), f.amax((2, 3))] + early
         if self.pooling == "attn":
             a = torch.softmax(self.attn(f).flatten(1).float(), dim=1)           # (N, H*W), sums to 1
             pooled.append((f.flatten(2).float() * a.unsqueeze(1)).sum(2).to(f.dtype))
