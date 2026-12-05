@@ -25,11 +25,10 @@ def main() -> None:
     raw = Path(cfg["data"]["raw"])
     if cfg["data"].get("sheet"):                   # data.sheet: the corner detector's weights (src/sheet.py)
         # the network reads the photographs rectified to a flat A4, never plain resized copies
-        from src.sheet import A4, WORK, rectify_all
-        assert Path(cfg["data"]["work"]) == WORK and cfg["data"]["cache_size"] == A4[1], \
-            f"a data.sheet config reads {WORK}/<split>_{A4[1]}"
-        rectify_all(cfg["data"]["sheet"])
-        print(f"done: {WORK}")
+        from src.sheet import A4, rectify_all
+        assert cfg["data"]["cache_size"] == A4[1], f"a data.sheet config reads <work>/<split>_{A4[1]}"
+        rectify_all(cfg["data"]["sheet"], cfg["data"]["work"])
+        print(f"done: {cfg['data']['work']}")
         return
     sizes = [cfg["data"]["cache_size"]]
     if cfg["data"].get("tiles"):                   # the tiles come from a native-resolution cache

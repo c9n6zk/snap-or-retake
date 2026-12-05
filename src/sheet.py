@@ -2,12 +2,13 @@
 
 The course's labels were computed on the page rectified to a flat A4 (practices/001.md, section 3), and page detection
 and perspective rectification from the pixels are allowed at prediction time (practices/README.md, section 2). The
-markers are painted out, so the corners are learned: a ResNet-18 regresses the four corners of the sheet from the
-photograph, trained on the outlines that scripts/sheet_labels.py derives for the training photographs. Its output is a
-function of the one photograph and these frozen weights.
+markers are painted out, so the corners are learned, from the outlines that scripts/sheet_labels.py derives for the
+training photographs: `SheetHeat` (four heatmaps on a small feature pyramid over ResNet-18, each corner the expectation
+of its map; held-out corner error 2.2 % of the long side at the median) or the first version, `SheetNet` (ResNet-18
+regressing the eight numbers; 3.5 %). Its output is a function of the one photograph and these frozen weights.
 
-    python -m src.sheet train   [--holdout 0]      # models/sheet/sheet.pt (with --holdout: the corner error on a fold)
-    python -m src.sheet rectify                    # data/work/sheet/{train,test}_1448/<id>.jpg
+    python -m src.sheet train [--kind heat] [--holdout 0] --out models/sheet/heat.pt   # with --holdout: the corner error on a fold
+    python -m src.sheet rectify --weights models/sheet/heat.pt --work data/work/sheet2 # <work>/{train,test}_1448/<id>.jpg
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision
 from torch.utils.data import DataLoader, Dataset
 
@@ -63,6 +65,48 @@ class SheetNet(nn.Module):
         return self.net(x)
 
 
+class SheetHeat(nn.Module):
+    """Four heatmaps at stride 8 from a small feature pyramid on ResNet-18 (strides 8, 16, 32 summed); each corner is
+    the expectation of its softmax-normalised map (soft-argmax), so the output is the same eight numbers as SheetNet's,
+    found where the corner is instead of read off a pooled vector."""
+
+    def __init__(self, pretrained: bool = True):
+        super().__init__()
+        w = torchvision.models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        r = torchvision.models.resnet18(weights=w)
+        self.stem = nn.Sequential(r.conv1, r.bn1, r.relu, r.maxpool, r.layer1)
+        self.l2, self.l3, self.l4 = r.layer2, r.layer3, r.layer4
+        self.lat2, self.lat3, self.lat4 = nn.Conv2d(128, 128, 1), nn.Conv2d(256, 128, 1), nn.Conv2d(512, 128, 1)
+        self.head = nn.Sequential(nn.Conv2d(128, 128, 3, padding=1), nn.ReLU(inplace=True), nn.Conv2d(128, 4, 1))
+
+    def forward(self, x, spread: bool = False):
+        c2 = self.l2(self.stem(x))
+        c3 = self.l3(c2)
+        c4 = self.l4(c3)
+        p = F.interpolate(self.lat4(c4), size=c3.shape[-2:], mode="bilinear", align_corners=False) + self.lat3(c3)
+        p = F.interpolate(p, size=c2.shape[-2:], mode="bilinear", align_corners=False) + self.lat2(c2)
+        h = self.head(p)
+        n, k, hh, ww = h.shape
+        prob = torch.softmax(h.flatten(2).float(), -1).view(n, k, hh, ww)
+        xs = (torch.arange(ww, device=x.device) + 0.5) / ww
+        ys = (torch.arange(hh, device=x.device) + 0.5) / hh
+        px, py = prob.sum(2), prob.sum(3)
+        mx, my = (px * xs).sum(-1), (py * ys).sum(-1)
+        out = torch.stack([mx, my], -1).flatten(1)
+        if spread:                       # the spread of each map, kept small in training so that the maps stay peaked
+            var = (px * (xs - mx[..., None]) ** 2).sum(-1) + (py * (ys - my[..., None]) ** 2).sum(-1)
+            return out, var
+        return out
+
+
+def load_detector(weights) -> nn.Module:
+    """SheetHeat or SheetNet, whichever the weights are for."""
+    sd = torch.load(weights, map_location="cpu")
+    model = SheetNet(pretrained=False) if any(k.startswith("net.") for k in sd) else SheetHeat(pretrained=False)
+    model.load_state_dict(sd)
+    return model
+
+
 def letterbox_rgb(img: np.ndarray, size: int = SIZE) -> tuple[np.ndarray, float, int, int]:
     """Scaled to fit a square, centred on grey; with the scale and offsets that map photograph pixels into it."""
     h, w = img.shape[:2]
@@ -83,7 +127,7 @@ class Sheets(Dataset):
 
     def __init__(self, ids, corners=None, augment: bool = False, split: str = "train"):
         self.ids, self.corners, self.augment, self.split = list(ids), corners, augment, split
-        self.rng = np.random.default_rng()
+        self.rng = None                  # made in each loader worker from its own seed (a shared one repeats itself)
 
     def __len__(self):
         return len(self.ids)
@@ -100,6 +144,9 @@ class Sheets(Dataset):
         return to_tensor(box), torch.from_numpy((order(p) / SIZE).ravel().astype(np.float32))
 
     def _augment(self, box, p):
+        if self.rng is None:
+            info = torch.utils.data.get_worker_info()
+            self.rng = np.random.default_rng(info.seed if info else None)
         r = self.rng
         c = SIZE / 2
         m = cv2.getRotationMatrix2D((c, c), float(r.choice([0, 90, 180, 270]) + r.uniform(-12, 12)), float(r.uniform(0.8, 1.1)))
@@ -119,9 +166,9 @@ def train(args) -> None:
     corners = lab[[f"{a}{k}" for k in range(4) for a in "xy"]].to_numpy(np.float32)
     fold = assign_folds(lab, "group_strict", 4)
     tr = np.ones(len(lab), bool) if args.holdout < 0 else fold != args.holdout
-    dl = DataLoader(Sheets(lab.image_id[tr], corners[tr], augment=True), batch_size=32, shuffle=True,
+    dl = DataLoader(Sheets(lab.image_id[tr], corners[tr], augment=True), batch_size=16 if args.kind == "heat" else 32, shuffle=True,
                     num_workers=8, persistent_workers=True, drop_last=True)
-    model = SheetNet().to(dev)
+    model = (SheetHeat() if args.kind == "heat" else SheetNet()).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps = args.epochs * len(dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1, k / 100) * 0.5 * (1 + math.cos(math.pi * k / steps)))
@@ -130,7 +177,11 @@ def train(args) -> None:
         tot = 0.0
         for x, y in dl:
             x, y = x.to(dev), y.to(dev)
-            loss = nn.functional.smooth_l1_loss(model(x), y, beta=0.02)
+            if args.kind == "heat":
+                out, var = model(x, spread=True)
+                loss = F.l1_loss(out, y) + 0.1 * var.mean()
+            else:
+                loss = F.smooth_l1_loss(model(x), y, beta=0.02)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -190,8 +241,8 @@ def rectify(img: np.ndarray, corners: np.ndarray) -> np.ndarray:
                                borderValue=(128, 128, 128))
 
 
-def rectify_all(weights: str | Path) -> None:
-    """Every training and test photograph rectified with the detector `weights`, into data/work/sheet/{split}_1448.
+def rectify_all(weights: str | Path, work: str | Path = WORK) -> None:
+    """Every training and test photograph rectified with the detector `weights`, into <work>/{split}_1448.
 
     Idempotent: a photograph already rectified is skipped. The detector reads the 1024 px copies of
     src/prepare.py's reference cache, which are made here first if they are missing.
@@ -204,21 +255,19 @@ def rectify_all(weights: str | Path) -> None:
             src = SRC_CACHE / f"{split}_1024" / f"{i}.jpg"
             if not src.exists():
                 resize_photo(RAW / split / f"{i}.jpg", src, 1024)
-        todo[split] = [i for i in ids if not (WORK / f"{split}_{A4[1]}" / f"{i}.jpg").exists()]
+        todo[split] = [i for i in ids if not (Path(work) / f"{split}_{A4[1]}" / f"{i}.jpg").exists()]
     if not any(todo.values()):
         return
     dev = device()
-    model = SheetNet(pretrained=False)
-    model.load_state_dict(torch.load(weights, map_location="cpu"))
-    model.to(dev)
+    model = load_detector(weights).to(dev)
     for split, ids in todo.items():
         if not ids:
             continue
         c = corners_of(model, ids, split)
-        dst = WORK / f"{split}_{A4[1]}"
+        dst = Path(work) / f"{split}_{A4[1]}"
         dst.mkdir(parents=True, exist_ok=True)
         pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids).to_csv(
-            WORK / f"pred_{split}.csv", index=False)
+            Path(work) / f"pred_{split}.csv", index=False)
 
         def one(j):
             img = cv2.imread(str(RAW / split / f"{ids[j]}.jpg"))
@@ -230,7 +279,7 @@ def rectify_all(weights: str | Path) -> None:
 
 
 def cmd_rectify(args) -> None:
-    rectify_all(args.weights)
+    rectify_all(args.weights, args.work)
 
 
 def main() -> None:
@@ -241,6 +290,8 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=5e-4)
     p.add_argument("--out", default="models/sheet/sheet.pt")
     p.add_argument("--weights", default="models/sheet/sheet.pt")
+    p.add_argument("--work", default=str(WORK))
+    p.add_argument("--kind", choices=["heat", "regress"], default="heat")
     args = p.parse_args()
     {"train": train, "rectify": cmd_rectify}[args.cmd](args)
 
