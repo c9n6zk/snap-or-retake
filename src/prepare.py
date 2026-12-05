@@ -23,6 +23,14 @@ def main() -> None:
     a = ap.parse_args()
     cfg = load_config(a.config) if a.config else load_config()
     raw = Path(cfg["data"]["raw"])
+    if cfg["data"].get("sheet"):                   # data.sheet: the corner detector's weights (src/sheet.py)
+        # the network reads the photographs rectified to a flat A4, never plain resized copies
+        from src.sheet import A4, WORK, rectify_all
+        assert Path(cfg["data"]["work"]) == WORK and cfg["data"]["cache_size"] == A4[1], \
+            f"a data.sheet config reads {WORK}/<split>_{A4[1]}"
+        rectify_all(cfg["data"]["sheet"])
+        print(f"done: {WORK}")
+        return
     sizes = [cfg["data"]["cache_size"]]
     if cfg["data"].get("tiles"):                   # the tiles come from a native-resolution cache
         sizes.append(cfg["data"]["tiles"].get("cache_size", 2048))

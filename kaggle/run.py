@@ -85,6 +85,9 @@ if str(cfg["model"].get("name", "")).startswith("timm/"):   # the version the la
     subprocess.run("pip install -q timm==1.0.20", shell=True, check=True)
 config = Path(JOB["config"]).with_name(Path(JOB["config"]).stem + "_kaggle.yaml")
 yaml.safe_dump(cfg, open(config, "w", encoding="utf-8"), sort_keys=False)
+if cfg["data"].get("sheet"):                                # the corner detector, from the weights dataset
+    os.makedirs(os.path.dirname(cfg["data"]["sheet"]), exist_ok=True)
+    shutil.copy(find(os.path.basename(cfg["data"]["sheet"])), cfg["data"]["sheet"])
 sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
 sh(f"python -m src.prepare --config {config}")
 sh(f"python scripts/sanity.py --config {config} --n {cfg['train']['batch_size'] // int(cfg['train'].get('accumulate', 1))}")

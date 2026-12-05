@@ -8,6 +8,7 @@ data:
   raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
   work: data/work/sheet          # the rectified sheets, written by python -m src.sheet rectify
   cache_size: 1448               # height of the rectified A4 (1024 x 1448)
+  sheet: models/sheet/sheet.pt   # the corner detector that rectifies them (python -m src.sheet train); src.prepare runs it
   image_size: 768                # the long side of what the network sees
   aspect: 0.7071                 # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
 

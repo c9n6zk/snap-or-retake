@@ -190,18 +190,35 @@ def rectify(img: np.ndarray, corners: np.ndarray) -> np.ndarray:
                                borderValue=(128, 128, 128))
 
 
-def cmd_rectify(args) -> None:
-    dev = device()
-    model = SheetNet(pretrained=False)
-    model.load_state_dict(torch.load(args.weights, map_location="cpu"))
-    model.to(dev)
+def rectify_all(weights: str | Path) -> None:
+    """Every training and test photograph rectified with the detector `weights`, into data/work/sheet/{split}_1448.
+
+    Idempotent: a photograph already rectified is skipped. The detector reads the 1024 px copies of
+    src/prepare.py's reference cache, which are made here first if they are missing.
+    """
+    from src.data import resize_photo
+    todo = {}
     for split, table in (("train", "train.csv"), ("test", "sample_submission.csv")):
         ids = list(pd.read_csv(RAW / table).image_id)
+        for i in ids:
+            src = SRC_CACHE / f"{split}_1024" / f"{i}.jpg"
+            if not src.exists():
+                resize_photo(RAW / split / f"{i}.jpg", src, 1024)
+        todo[split] = [i for i in ids if not (WORK / f"{split}_{A4[1]}" / f"{i}.jpg").exists()]
+    if not any(todo.values()):
+        return
+    dev = device()
+    model = SheetNet(pretrained=False)
+    model.load_state_dict(torch.load(weights, map_location="cpu"))
+    model.to(dev)
+    for split, ids in todo.items():
+        if not ids:
+            continue
         c = corners_of(model, ids, split)
-        pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids).to_csv(
-            WORK / f"pred_{split}.csv", index=False)
         dst = WORK / f"{split}_{A4[1]}"
         dst.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids).to_csv(
+            WORK / f"pred_{split}.csv", index=False)
 
         def one(j):
             img = cv2.imread(str(RAW / split / f"{ids[j]}.jpg"))
@@ -210,6 +227,10 @@ def cmd_rectify(args) -> None:
         with ThreadPoolExecutor(12) as ex:
             list(ex.map(one, range(len(ids))))
         print(f"{split}: {len(ids)} rectified -> {dst}", flush=True)
+
+
+def cmd_rectify(args) -> None:
+    rectify_all(args.weights)
 
 
 def main() -> None:
