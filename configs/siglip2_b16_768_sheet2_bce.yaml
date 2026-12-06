@@ -1,0 +1,46 @@
+# Row 52's recipe (the sheet, BCE, no pseudo-labels) with a SigLIP 2 ViT-B/16 instead of ConvNeXt-small: lectures 6-7
+# call CLIP/SigLIP/DINOv2 transformers excellent backbones, SigLIP 2's pretraining includes text in images, and it is a
+# different eye from the ConvNeXts the ensemble has saturated on. Its own normalisation (mean = std = 0.5), patch tokens
+# pooled by lab 4's head, the backbone at 3e-5, weight decay 0.05, drop path 0.1.
+# Kaggle: kaggle/push.sh configs/siglip2_b16_768_sheet2_bce.yaml models/siglip2_b16_768_sheet2_bce
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/sheet2         # the rectified sheets, written by src.prepare with data.sheet
+  cache_size: 1448               # height of the rectified A4 (1024 x 1448)
+  sheet: models/sheet/heat.pt    # the heatmap corner detector that rectifies them (python -m src.sheet train)
+  image_size: 768                # the long side of what the network sees
+  aspect: 0.7071                 # width / height of the canvas: 1 is the reference's square; 0.75 an upright 3:4 rectangle, landscape photographs turned upright (src/data.py)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: timm/vit_base_patch16_siglip_gap_512.v2_webli   # SigLIP 2 ViT-B/16 (timm==1.0.20; src/model.py TokenMap)
+  drop_path: 0.1                 # stochastic depth
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the last stage and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  accumulate: 4                  # the 16 as four batches of 4 with the gradients summed (memory of a 15 GB T4)
+  lr: 1.0e-3                     # the head's learning rate
+  backbone_lr: 0.03              # the transformer at 3e-5 (lecture 6: fine-tune pretrained ViTs gently)
+  sanity_backbone_lr: 0.3        # scripts/sanity.py only: overfitting one batch in 100 steps needs a faster backbone
+  sanity_seed_tolerance: 1.0e-3   # scripts/sanity.py only: fused attention is not bit-reproducible on a GPU
+  weight_decay: 0.05             # the usual for transformers
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  loss: bce                      # binary cross-entropy against the label as a soft target (src/loss.py; row 29)
+  amp: true                      # bfloat16 on a GPU that supports it (CUDA Ampere+, Apple MPS); float16 on Kaggle's T4
+  num_workers: 4
+
+predict:
+  tta: hflip                     # the mean over the photograph and its left-right mirror (row 10)
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

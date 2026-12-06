@@ -95,6 +95,24 @@ def scale_stem(conv: nn.Conv2d, f: int) -> nn.Conv2d:
     return new
 
 
+class TokenMap(nn.Module):
+    """A timm vision transformer as a feature map: its patch tokens, prefix tokens dropped, laid back on the patch grid
+    as (N, C, H/p, W/p), so that the head pools them as it pools a convolutional network's last stage. The input is
+    padded to a multiple of the patch size (dynamic_img_pad). `norm_mean` and `norm_std` are its own pretraining's."""
+
+    def __init__(self, net):
+        super().__init__()
+        self.net = net
+        self.patch = net.patch_embed.patch_size[0]
+        self.norm_mean = tuple(net.pretrained_cfg.get("mean", IMAGENET_MEAN))
+        self.norm_std = tuple(net.pretrained_cfg.get("std", IMAGENET_STD))
+
+    def forward(self, x):
+        t = self.net.forward_features(x)[:, self.net.num_prefix_tokens:]
+        h, w = math.ceil(x.shape[-2] / self.patch), math.ceil(x.shape[-1] / self.patch)
+        return t.transpose(1, 2).reshape(x.shape[0], -1, h, w)
+
+
 def split_backbone(arch: str, pretrained: bool, stem_scale: int = 1,
                    drop_path: float | None = None) -> tuple[nn.Module, nn.Module, int]:
     """A torchvision ImageNet network cut in two: the trunk, the last stage(s), and the width of the output.
@@ -109,6 +127,13 @@ def split_backbone(arch: str, pretrained: bool, stem_scale: int = 1,
 
     `drop_path` given for a torchvision ConvNeXt sets its stochastic depth too; not given, torchvision's own
     default stays (tiny 0.1, small 0.4, base 0.5), which is what every ConvNeXt row before row 56 trained with."""
+    if arch.startswith("timm/") and "vit" in arch:
+        # a vision transformer (e.g. timm/vit_base_patch16_siglip_gap_512.v2_webli, SigLIP 2): the whole of it is the
+        # trunk, its patch tokens the map; any input size, padded to the patch size
+        import timm
+        net = timm.create_model(arch[5:], pretrained=pretrained, num_classes=0, dynamic_img_size=True,
+                                dynamic_img_pad=True, drop_path_rate=0.1 if drop_path is None else drop_path)
+        return TokenMap(net), nn.Identity(), net.num_features
     if arch.startswith("timm/"):
         import timm                                     # only these configs need it
         net = timm.create_model(arch[5:], pretrained=pretrained, drop_path_rate=0.1 if drop_path is None else drop_path)
@@ -179,8 +204,9 @@ class PretrainedCNN(nn.Module):
         for m in self.aux.values():
             nn.init.zeros_(m.weight)
             nn.init.zeros_(m.bias)
-        self.register_buffer("rgb_mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
-        self.register_buffer("rgb_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
+        # the backbone's own pretraining statistics (a TokenMap carries them; everything else is ImageNet's)
+        self.register_buffer("rgb_mean", torch.tensor(getattr(self.trunk, "norm_mean", IMAGENET_MEAN)).view(1, 3, 1, 1))
+        self.register_buffer("rgb_std", torch.tensor(getattr(self.trunk, "norm_std", IMAGENET_STD)).view(1, 3, 1, 1))
 
         # the head starts at zero weights with its bias at logit(prior), so that the
         # untrained network predicts exactly the training mean whatever the backbone's

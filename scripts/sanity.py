@@ -102,7 +102,9 @@ def main() -> None:
     cfg = load_config(a.config) if a.config else load_config()
     amp = cfg["train"]["amp"]
     lr = a.lr if a.lr is not None else float(cfg["train"]["lr"])
-    backbone_lr = float(cfg["train"].get("backbone_lr", 1.0))
+    # train.sanity_backbone_lr: a larger backbone rate for these checks only, for a config whose backbone learns
+    # too slowly (a transformer at 3e-5) to overfit one batch in 100 steps; the training run keeps backbone_lr
+    backbone_lr = float(cfg["train"].get("sanity_backbone_lr", cfg["train"].get("backbone_lr", 1.0)))
     dev = device()
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
@@ -151,6 +153,9 @@ def main() -> None:
         runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, lr, backbone_lr, amp, dev, kind))
     gap = float(np.max(np.abs(np.subtract(*runs))))
     tol = 1e-6 if dev.type == "cpu" else 1e-4     # a GPU may add up in a different order between runs
+    # train.sanity_seed_tolerance: a transformer's fused attention adds up in a different order on every backward
+    # pass on a GPU (3e-4 between two runs of SigLIP 2 on the Mac), so its config may allow more
+    tol = float(cfg["train"].get("sanity_seed_tolerance", tol))
     report(gap <= tol, "the same seed twice", f"largest difference of the losses {gap:.2e} (tolerance {tol:.0e})")
 
     print("all checks passed" if not failed else f"{len(failed)} failed: {', '.join(failed)}")
