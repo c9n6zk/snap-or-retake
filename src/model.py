@@ -96,7 +96,7 @@ def scale_stem(conv: nn.Conv2d, f: int) -> nn.Conv2d:
 
 
 def split_backbone(arch: str, pretrained: bool, stem_scale: int = 1,
-                   drop_path: float = 0.1) -> tuple[nn.Module, nn.Module, int]:
+                   drop_path: float | None = None) -> tuple[nn.Module, nn.Module, int]:
     """A torchvision ImageNet network cut in two: the trunk, the last stage(s), and the width of the output.
 
     ResNets (lab 6), and the EfficientNet and ConvNeXt families (extra E3). With `stem_scale` f > 1 the
@@ -105,16 +105,20 @@ def split_backbone(arch: str, pretrained: bool, stem_scale: int = 1,
     `timm/<name>`: a ConvNeXt (v1 or v2) of the timm library with its own pretrained weights, e.g.
     timm/convnext_tiny.in12k_ft_in1k_384 (ImageNet-12k, then ImageNet-1k at 384 px) instead of
     torchvision's ImageNet-1k ones; cut the same way: the stem and stages 1-3, then stage 4, whose
-    first layer is its downsampling. `drop_path` is its stochastic depth (torchvision's tiny: 0.1)."""
+    first layer is its downsampling. `drop_path` is its stochastic depth (0.1 when not given).
+
+    `drop_path` given for a torchvision ConvNeXt sets its stochastic depth too; not given, torchvision's own
+    default stays (tiny 0.1, small 0.4, base 0.5), which is what every ConvNeXt row before row 56 trained with."""
     if arch.startswith("timm/"):
         import timm                                     # only these configs need it
-        net = timm.create_model(arch[5:], pretrained=pretrained, drop_path_rate=drop_path)
+        net = timm.create_model(arch[5:], pretrained=pretrained, drop_path_rate=0.1 if drop_path is None else drop_path)
         if not (hasattr(net, "stem") and hasattr(net, "stages")):
             raise ValueError(f"{arch!r}: only timm networks with a stem and stages (the ConvNeXts)")
         if stem_scale > 1:
             net.stem[0] = scale_stem(net.stem[0], stem_scale)
         return nn.Sequential(net.stem, *net.stages[:-1]), net.stages[-1], net.num_features
-    net = getattr(models, arch)(weights="DEFAULT" if pretrained else None)   # None: random weights
+    extra = {"stochastic_depth_prob": drop_path} if drop_path is not None and arch.startswith("convnext") else {}
+    net = getattr(models, arch)(weights="DEFAULT" if pretrained else None, **extra)   # None: random weights
     if stem_scale > 1:
         if arch.startswith("resnet"):
             net.conv1 = scale_stem(net.conv1, stem_scale)
@@ -137,7 +141,7 @@ class PretrainedCNN(nn.Module):
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
                  dropout: float = 0.0, prior: float = 0.5, pooling: str = "meanmax", stem_scale: int = 1,
-                 drop_path: float = 0.1, aux: dict | None = None, bins: int = 1):
+                 drop_path: float | None = None, aux: dict | None = None, bins: int = 1):
         super().__init__()
         self.trunk, self.tail, width = split_backbone(arch, pretrained, stem_scale, drop_path)
         self.drop = nn.Dropout(dropout)
@@ -289,7 +293,7 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     return cls(name, pretrained=pretrained and m.get("pretrained", True),
                freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
                pooling=m.get("pooling", "meanmax"), stem_scale=int(m.get("stem_scale", 1)),
-               drop_path=float(m.get("drop_path", 0.1)), aux=m.get("aux"), bins=int(m.get("bins", 1)))
+               drop_path=None if m.get("drop_path") is None else float(m["drop_path"]), aux=m.get("aux"), bins=int(m.get("bins", 1)))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
