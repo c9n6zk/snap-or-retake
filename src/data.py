@@ -80,7 +80,7 @@ def canvas(size: int, aspect: float = 1.0) -> tuple[int, int]:
     return size, int(round(size * aspect))
 
 
-def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False) -> np.ndarray:
+def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False, jitter: float = 0.0) -> np.ndarray:
     """The photograph as grey uint8 of shape canvas(size, aspect): scaled to fit, centred on mid-grey.
     With `color`, RGB uint8 of shape (height, width, 3) instead: the ImageNet networks were trained on
     colour, and the paper's tint, a yellow lamp or a blue shadow are information the grey copy drops.
@@ -101,6 +101,17 @@ def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False) -
     H, W = canvas(size, aspect)
     if W < H and im.shape[1] > im.shape[0]:
         im = np.ascontiguousarray(np.rot90(im))
+    if jitter > 0:
+        # augmentation (train.perspective): each corner moved by up to `jitter` of the side, as a
+        # corner detector that is a little off would place it; bicubic at the cache's full resolution,
+        # before the area-averaging resize below: measured on 40 sheets, the Laplacian variance of the
+        # result is 0.994 of the unwarped one's (bilinear: 0.724), so no blur is added to what the
+        # label measures
+        h, w = im.shape[:2]
+        src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+        dst = (src + np.random.uniform(-jitter, jitter, (4, 2)) * [w, h]).astype(np.float32)
+        im = cv2.warpPerspective(im, cv2.getPerspectiveTransform(src, dst), (w, h), flags=cv2.INTER_CUBIC,
+                                 borderMode=cv2.BORDER_CONSTANT, borderValue=(GREY,) * 3 if color else GREY)
     h, w = im.shape[:2]
     s = min(H / h, W / w)
     if s != 1.0:
@@ -165,7 +176,8 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
-                 crop_min: float = 1.0, weights=None, color: bool = False, tiles=None, aux=None):
+                 crop_min: float = 1.0, weights=None, color: bool = False, tiles=None, aux=None,
+                 perspective: float = 0.0):
         self.paths = list(paths)
         # model.aux side targets per photograph, (n, 3): standardised size, language, family index; NaN where
         # unknown (pseudo-labelled test photographs). With them each item has a fourth element.
@@ -178,12 +190,14 @@ class Photos(Dataset):
         self.weights = None if weights is None else np.asarray(weights, np.float32)
         self.size, self.aspect, self.augment, self.max_shift = size, aspect, augment, max_shift
         self.flip_vertical, self.crop_min = flip_vertical, crop_min
+        self.perspective = perspective          # train.perspective: corners moved by up to this share of the side
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i: int):
-        x = letterbox(self.paths[i], self.size, self.aspect, self.color)
+        x = letterbox(self.paths[i], self.size, self.aspect, self.color,
+                      jitter=self.perspective if self.augment else 0.0)
         if self.augment:                        # the same moves on (H, W) and on (H, W, 3)
             H, W = canvas(self.size, self.aspect)
             if np.random.rand() < 0.5:
@@ -234,7 +248,8 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     return Photos([cache_path(cfg, s, i) for s, i in pairs], targets,
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
-                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl, aux=aux)
+                  crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl, aux=aux,
+                  perspective=t.get("perspective", 0.0))
 
 
 def to_device(x, dev: torch.device):
