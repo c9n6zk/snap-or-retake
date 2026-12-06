@@ -80,7 +80,20 @@ def canvas(size: int, aspect: float = 1.0) -> tuple[int, int]:
     return size, int(round(size * aspect))
 
 
-def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False, jitter: float = 0.0) -> np.ndarray:
+def flatten_light(img: np.ndarray) -> np.ndarray:
+    """The smooth brightness of the page divided out, as the course's label chain did before the OCR (practices/001.md,
+    section 3, step 4): a closing removes the ink, a blur leaves the gradient, the image is divided by it. At a
+    quarter of the resolution for speed; the division is at full resolution, so no detail is lost."""
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+    bg = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    bg = cv2.GaussianBlur(bg, (0, 0), 4)
+    bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    return np.clip(img.astype(np.float32) / np.maximum(bg, 1) * 235, 0, 255).astype(np.uint8)
+
+
+def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False, jitter: float = 0.0,
+              flatten: bool = False) -> np.ndarray:
     """The photograph as grey uint8 of shape canvas(size, aspect): scaled to fit, centred on mid-grey.
     With `color`, RGB uint8 of shape (height, width, 3) instead: the ImageNet networks were trained on
     colour, and the paper's tint, a yellow lamp or a blue shadow are information the grey copy drops.
@@ -101,6 +114,8 @@ def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False, j
     H, W = canvas(size, aspect)
     if W < H and im.shape[1] > im.shape[0]:
         im = np.ascontiguousarray(np.rot90(im))
+    if flatten:                              # data.flatten: the label chain's illumination correction, at train and test
+        im = flatten_light(im)
     if jitter > 0:
         # augmentation (train.perspective): each corner moved by up to `jitter` of the side, as a
         # corner detector that is a little off would place it; bicubic at the cache's full resolution,
@@ -177,7 +192,7 @@ class Photos(Dataset):
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
                  crop_min: float = 1.0, weights=None, color: bool = False, tiles=None, aux=None,
-                 perspective: float = 0.0):
+                 perspective: float = 0.0, flatten: bool = False):
         self.paths = list(paths)
         # model.aux side targets per photograph, (n, 3): standardised size, language, family index; NaN where
         # unknown (pseudo-labelled test photographs). With them each item has a fourth element.
@@ -191,13 +206,14 @@ class Photos(Dataset):
         self.size, self.aspect, self.augment, self.max_shift = size, aspect, augment, max_shift
         self.flip_vertical, self.crop_min = flip_vertical, crop_min
         self.perspective = perspective          # train.perspective: corners moved by up to this share of the side
+        self.flatten = flatten                  # data.flatten: the smooth brightness divided out (flatten_light)
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i: int):
         x = letterbox(self.paths[i], self.size, self.aspect, self.color,
-                      jitter=self.perspective if self.augment else 0.0)
+                      jitter=self.perspective if self.augment else 0.0, flatten=self.flatten)
         if self.augment:                        # the same moves on (H, W) and on (H, W, 3)
             H, W = canvas(self.size, self.aspect)
             if np.random.rand() < 0.5:
@@ -249,7 +265,7 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
                   crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl, aux=aux,
-                  perspective=t.get("perspective", 0.0))
+                  perspective=t.get("perspective", 0.0), flatten=d.get("flatten", False))
 
 
 def to_device(x, dev: torch.device):
