@@ -73,6 +73,29 @@ def jobs() -> list[dict]:
     return json.load(open(f[0])) if f else []
 
 
+def train_fold(cmd: str, log: Path, env: dict, fold, i: int, n: int, epochs: int, t0: float) -> int:
+    """One fold's training, its output into `log`, and a progress line per epoch in the notebook:
+    fold i/n, epoch e/epochs, the validation RMSE, the time so far and an estimate of what is left."""
+    bar = lambda done, total, w=24: "#" * int(w * done / total) + "-" * (w - int(w * done / total))
+    start = time.time()
+    print(f"\n----- fold {fold} ({i + 1}/{n}) started {time.strftime('%H:%M:%S')} -----", flush=True)
+    with open(log, "w") as f:
+        proc = subprocess.Popen(cmd, shell=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in proc.stdout:
+            f.write(line)
+            w = line.split()
+            if len(w) >= 2 and w[0] == "epoch" and w[1].isdigit():
+                e = int(w[1])
+                per_epoch = (time.time() - start) / e
+                left = per_epoch * (epochs - e) + per_epoch * epochs * (n - i - 1)
+                val = line.split("val_rmse")[-1].strip() if "val_rmse" in line else "-"
+                print(f"[{bar(i * epochs + e, n * epochs)}] fold {i + 1}/{n} epoch {e:2d}/{epochs}  val {val}  "
+                      f"{(time.time() - t0) / 60:5.1f} min so far, about {left / 60:5.1f} min left", flush=True)
+            elif "validation RMSE" in line or "Error" in line or "Traceback" in line:
+                print("   " + line.rstrip(), flush=True)
+        return proc.wait()
+
+
 def upload(job: dict, out: Path, status: dict) -> None:
     """The job's results so far as a new version of <user>/snap-colab-<id> (created on the first upload)."""
     slug = "snap-colab-" + job["id"]
@@ -123,15 +146,19 @@ def run(job: dict) -> None:
     sh(f"python scripts/sanity.py --config {config} --n {n}", env=env)
     folds = ["all"] if job["folds"] == "all" else [int(k) for k in str(job["folds"]).split(",")]
     tta = cfg.get("predict", {}).get("tta", "none")
-    for k in folds:
+    t0 = time.time()
+    print(f"\n===== job {job['id']}: {job['config']}, folds {job['folds']} =====", flush=True)
+    for i, k in enumerate(folds):
         log = upload_dir / f"fold{k}.log"
-        rc = sh(f"python -m src.train --fold {k} --config {config} --out {out_dir} > {log} 2>&1", env=env, check=False)
+        rc = train_fold(f"python -m src.train --fold {k} --config {config} --out {out_dir}", log, env, k, i, len(folds),
+                        int(cfg["train"]["epochs"]), t0)
         for f in Path(out_dir).glob("*"):
             shutil.copy(f, upload_dir)
         status.update(stage=f"fold {k} finished with code {rc}", time=time.strftime("%Y-%m-%d %H:%M:%S"))
         if rc == 0:
             status["folds_done"].append(k)
         upload(job, upload_dir, status)
+        print(f"   uploaded: {status['stage']} ({time.strftime('%H:%M:%S')})", flush=True)
         if rc:
             raise SystemExit(f"fold {k} failed")
     subs = upload_dir / "submissions"
@@ -153,6 +180,8 @@ def run(job: dict) -> None:
             sh(f"python -m src.predict {ck} --tta {tta} --out {subs}/{name}_fold{k}.csv", env=env)
     status.update(stage="done", time=time.strftime("%Y-%m-%d %H:%M:%S"))
     upload(job, upload_dir, status)
+    print(f"===== job {job['id']} done in {(time.time() - t0) / 60:.0f} min; results in {USER}/snap-colab-{job['id']} =====",
+          flush=True)
 
 
 def main() -> None:
@@ -165,6 +194,8 @@ def main() -> None:
     while True:
         todo = [j for j in jobs() if j["id"] not in done]
         if not todo:
+            print(f"{time.strftime('%H:%M:%S')} no new job in {USER}/snap-colab-queue; waiting (stops after "
+                  f"{IDLE_HOURS:.0f} h idle)", flush=True)
             if time.time() - idle_since > IDLE_HOURS * 3600:
                 print("nothing to do for", IDLE_HOURS, "hours: stopping", flush=True)
                 return
