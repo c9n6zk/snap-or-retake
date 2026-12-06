@@ -1,0 +1,186 @@
+"""A Google Colab GPU as a third worker beside Kaggle's two, steered from the laptop through private Kaggle datasets.
+
+Started once in a Colab notebook (kaggle/colab_worker.ipynb), it downloads the inputs, then loops: it reads the job list
+from the private dataset <user>/snap-colab-queue (jobs.json, written by kaggle/colab_queue.sh), runs the first job it
+has not done yet, and after every fold uploads the job's results (checkpoints, *_val.csv, logs, status.json) as a new
+version of the private dataset <user>/snap-colab-<job id>, so that a session cut off midway loses one fold at most.
+With nothing to do it waits, and stops after `IDLE_HOURS` without a job.
+
+A job is {"id": "...", "config": "configs/<name>.yaml", "out": "models/<name>", "folds": "0,1,2,3" | "all"}; the code
+is the latest version of <user>/snap-code (kaggle/push.sh uploads it), the same as a Kaggle kernel would run.
+Credentials: the Colab secrets KAGGLE_USERNAME and KAGGLE_KEY (a Kaggle API key), set by the notebook.
+"""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import yaml
+
+USER = os.environ["KAGGLE_USERNAME"]
+INPUT = Path("/content/input")
+WORK = Path("/content/work")
+REPO = WORK / "repo"
+STATE = WORK / "done.json"
+IDLE_HOURS = 3.0
+INPUTS = {"snap-train": f"{USER}/snap-train", "snap-weights": f"{USER}/snap-weights", "snap-sheet": f"{USER}/snap-sheet"}
+
+
+def sh(cmd: str, cwd=None, check: bool = True, env=None) -> int:
+    print("$", cmd, flush=True)
+    return subprocess.run(cmd, shell=True, cwd=cwd, check=check, env=env).returncode
+
+
+def find(name: str) -> str:
+    hits = sorted(glob.glob(f"{INPUT}/**/{name}", recursive=True))
+    assert hits, f"{name} not found under {INPUT}"
+    return hits[0]
+
+
+def download_inputs() -> None:
+    """The competition and the private datasets, once per session."""
+    INPUT.mkdir(parents=True, exist_ok=True)
+    if not (INPUT / "competition").exists():
+        sh(f"kaggle competitions download -c snap-or-retake -p {INPUT}/competition -q")
+        sh(f"cd {INPUT}/competition && unzip -o -q '*.zip' && rm -f *.zip")
+    for local, slug in INPUTS.items():
+        if not (INPUT / local).exists():
+            sh(f"kaggle datasets download {slug} -p {INPUT}/{local} --unzip -q", check=False)
+
+
+def fetch_code() -> None:
+    """The latest committed code, as kaggle/push.sh uploaded it."""
+    shutil.rmtree(REPO, ignore_errors=True)
+    tmp = WORK / "code"
+    shutil.rmtree(tmp, ignore_errors=True)
+    sh(f"kaggle datasets download {USER}/snap-code -p {tmp} --unzip -q")
+    zips = glob.glob(f"{tmp}/**/code.zip", recursive=True)
+    if zips:
+        shutil.unpack_archive(zips[0], REPO)
+    else:
+        shutil.copytree(Path(glob.glob(f"{tmp}/**/src/train.py", recursive=True)[0]).parent.parent, REPO)
+
+
+def jobs() -> list[dict]:
+    q = WORK / "queue"
+    shutil.rmtree(q, ignore_errors=True)
+    if sh(f"kaggle datasets download {USER}/snap-colab-queue -p {q} --unzip -q", check=False):
+        return []
+    f = glob.glob(f"{q}/**/jobs.json", recursive=True)
+    return json.load(open(f[0])) if f else []
+
+
+def upload(job: dict, out: Path, status: dict) -> None:
+    """The job's results so far as a new version of <user>/snap-colab-<id> (created on the first upload)."""
+    slug = "snap-colab-" + job["id"]
+    json.dump(status, open(out / "status.json", "w"), indent=1)
+    json.dump({"title": slug, "id": f"{USER}/{slug}", "licenses": [{"name": "CC0-1.0"}]},
+              open(out / "dataset-metadata.json", "w"))
+    exists = sh(f"kaggle datasets files {USER}/{slug} > /dev/null 2>&1", check=False) == 0
+    cmd = (f"kaggle datasets version -p {out} -m '{status['stage']}' --dir-mode zip -q" if exists
+           else f"kaggle datasets create -p {out} --dir-mode zip -q")
+    for attempt in range(3):
+        if sh(cmd, check=False) == 0:
+            return
+        time.sleep(60)
+
+
+def run(job: dict) -> None:
+    fetch_code()
+    os.chdir(REPO)
+    env = {**os.environ, "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "WANDB_MODE": "disabled",
+           "TORCH_HOME": str(WORK / ".cache" / "torch")}
+    os.makedirs("data/raw", exist_ok=True)
+    train_csv, sample = find("train.csv"), find("sample_submission.csv")
+    for name, src in {"train.csv": train_csv, "train": os.path.join(os.path.dirname(train_csv), "train"),
+                      "sample_submission.csv": sample, "test": os.path.join(os.path.dirname(sample), "test")}.items():
+        if not os.path.lexists(f"data/raw/{name}"):
+            os.symlink(src, f"data/raw/{name}")
+    ck = WORK / ".cache" / "torch" / "hub" / "checkpoints"
+    ck.mkdir(parents=True, exist_ok=True)
+    for p in glob.glob(f"{INPUT}/**/*.pth", recursive=True):
+        shutil.copy(p, ck)
+    cfg = yaml.safe_load(open(job["config"], encoding="utf-8"))
+    cfg["train"]["num_workers"] = 2
+    if str(cfg["model"].get("name", "")).startswith("timm/"):
+        sh("pip install -q timm==1.0.20")
+    if cfg["data"].get("sheet"):
+        os.makedirs(os.path.dirname(cfg["data"]["sheet"]), exist_ok=True)
+        shutil.copy(find(os.path.basename(cfg["data"]["sheet"])), cfg["data"]["sheet"])
+    config = Path(job["config"]).with_name(Path(job["config"]).stem + "_colab.yaml")
+    yaml.safe_dump(cfg, open(config, "w", encoding="utf-8"), sort_keys=False)
+    out_dir, name = job["out"], Path(job["out"]).name
+    upload_dir = WORK / "upload" / job["id"]
+    shutil.rmtree(upload_dir, ignore_errors=True)
+    upload_dir.mkdir(parents=True)
+    status = {"job": job, "stage": "started", "folds_done": [], "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    upload(job, upload_dir, status)
+    sh(f"python -m src.prepare --config {config}", env=env)
+    n = cfg["train"]["batch_size"] // int(cfg["train"].get("accumulate", 1))
+    sh(f"python scripts/sanity.py --config {config} --n {n}", env=env)
+    folds = ["all"] if job["folds"] == "all" else [int(k) for k in str(job["folds"]).split(",")]
+    tta = cfg.get("predict", {}).get("tta", "none")
+    for k in folds:
+        log = upload_dir / f"fold{k}.log"
+        rc = sh(f"python -m src.train --fold {k} --config {config} --out {out_dir} > {log} 2>&1", env=env, check=False)
+        for f in Path(out_dir).glob("*"):
+            shutil.copy(f, upload_dir)
+        status.update(stage=f"fold {k} finished with code {rc}", time=time.strftime("%Y-%m-%d %H:%M:%S"))
+        if rc == 0:
+            status["folds_done"].append(k)
+        upload(job, upload_dir, status)
+        if rc:
+            raise SystemExit(f"fold {k} failed")
+    subs = upload_dir / "submissions"
+    subs.mkdir(exist_ok=True)
+    if folds == ["all"]:
+        ckpt = next(Path(out_dir).glob("*_foldall_*.pt"))
+        sh(f"python -m src.predict {ckpt} --tta {tta} --out {subs}/{name}_all.csv", env=env)
+    elif sorted(folds) == [0, 1, 2, 3]:
+        sh(f"python scripts/oof.py {out_dir} | tee {upload_dir}/oof.txt", env=env)
+        if tta != "none":
+            sh(f"python scripts/tta_val.py {out_dir} --tta {tta} --out {out_dir}_tta", env=env)
+            sh(f"python scripts/oof.py {out_dir}_tta | tee {upload_dir}/oof_tta.txt", env=env)
+            (upload_dir / "tta").mkdir(exist_ok=True)
+            for f in Path(f"{out_dir}_tta").glob("*_val.csv"):
+                shutil.copy(f, upload_dir / "tta")
+        sh(f"python -m src.predict {out_dir}/*_fold?_*.pt --tta {tta} --out {subs}/{name}_tta.csv", env=env)
+        for ck in sorted(Path(out_dir).glob("*_fold?_*.pt")):
+            k = str(ck).split("_fold")[1][0]
+            sh(f"python -m src.predict {ck} --tta {tta} --out {subs}/{name}_fold{k}.csv", env=env)
+    status.update(stage="done", time=time.strftime("%Y-%m-%d %H:%M:%S"))
+    upload(job, upload_dir, status)
+
+
+def main() -> None:
+    WORK.mkdir(parents=True, exist_ok=True)
+    # Colab's image has torch, torchvision, opencv, pandas and PyYAML; the rest of what the code imports
+    sh("pip install -q wandb==0.18.3 timm==1.0.20 huggingface_hub==0.36.2", check=False)
+    download_inputs()
+    done = json.load(open(STATE)) if STATE.exists() else []
+    idle_since = time.time()
+    while True:
+        todo = [j for j in jobs() if j["id"] not in done]
+        if not todo:
+            if time.time() - idle_since > IDLE_HOURS * 3600:
+                print("nothing to do for", IDLE_HOURS, "hours: stopping", flush=True)
+                return
+            time.sleep(300)
+            continue
+        job = todo[0]
+        print("=== job", job, flush=True)
+        try:
+            run(job)
+        except (Exception, SystemExit) as e:  # a failed job is recorded and skipped, not retried forever
+            print("job failed:", repr(e), flush=True)
+        os.chdir(WORK)
+        done.append(job["id"])
+        json.dump(done, open(STATE, "w"))
+        idle_since = time.time()
+
+
+if __name__ == "__main__":
+    main()
