@@ -162,7 +162,7 @@ class Sheets(Dataset):
 def train(args) -> None:
     torch.manual_seed(0)
     dev = device()
-    lab = pd.read_csv(WORK / "corners.csv").merge(pd.read_csv(RAW / "train.csv")[["image_id", "group_strict"]])
+    lab = pd.read_csv(WORK / args.labels).merge(pd.read_csv(RAW / "train.csv")[["image_id", "group_strict"]])
     corners = lab[[f"{a}{k}" for k in range(4) for a in "xy"]].to_numpy(np.float32)
     fold = assign_folds(lab, "group_strict", 4)
     tr = np.ones(len(lab), bool) if args.holdout < 0 else fold != args.holdout
@@ -292,6 +292,7 @@ def main() -> None:
     p.add_argument("--weights", default="models/sheet/sheet.pt")
     p.add_argument("--work", default=str(WORK))
     p.add_argument("--kind", choices=["heat", "regress"], default="heat")
+    p.add_argument("--labels", default="corners.csv", help="in data/work/sheet: corners.csv, or corners_med.csv (the median of five registrations)")
     args = p.parse_args()
     {"train": train, "rectify": cmd_rectify}[args.cmd](args)
 

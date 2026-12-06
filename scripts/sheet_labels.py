@@ -13,6 +13,7 @@ The page identity (`page_id`) only pairs a photograph with its reference here; i
 photograph is read.
 
     python scripts/sheet_labels.py          # data/work/sheet/corners.csv, one row per registered photograph
+    python scripts/sheet_labels.py --runs 5 --out corners_med.csv   # the median of five registrations, with their spread
 """
 from __future__ import annotations
 
@@ -91,9 +92,9 @@ def sheet_ok(quad: np.ndarray, shape) -> bool:
     return 1.25 < ratio < 1.6 and max(top, bottom) / min(top, bottom) < 1.25 and max(left, right) / min(left, right) < 1.25
 
 
-def features(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """SIFT keypoints (full-resolution coordinates) and descriptors."""
-    s = MATCH_SIDE / max(gray.shape)
+def features(gray: np.ndarray, side: int = MATCH_SIDE) -> tuple[np.ndarray, np.ndarray]:
+    """SIFT keypoints (full-resolution coordinates) and descriptors, found on a copy with this long side."""
+    s = side / max(gray.shape)
     small = cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
     kp, desc = cv2.SIFT_create(nfeatures=N_FEATURES).detectAndCompute(small, None)
     return np.array([k.pt for k in kp], np.float32) / s, desc
@@ -113,8 +114,14 @@ def homography(pts, desc, ref_pts, ref_desc):
 
 
 def _page_job(a):
-    """All photographs of one page: the reference outline, mapped into each of them."""
-    page_id, ids, candidates = a
+    """All photographs of one page: the reference outline, mapped into each of them.
+
+    With `robust`, the reference outline is the median, corner by corner, of every clean outline the
+    threshold search finds among the page's photographs, each mapped into the reference photograph
+    through its homography: one photograph's outline that is a little off no longer shifts the labels
+    of every photograph of its page the same way.
+    """
+    page_id, ids, candidates, robust, side = a
     ref = None
     for i in candidates:
         bgr = cv2.imread(str(RAW / "train" / f"{i}.jpg"), cv2.IMREAD_COLOR)
@@ -123,43 +130,80 @@ def _page_job(a):
             continue
         quad, fit = find_sheet(bgr)
         if quad is not None and fit > 0.97 and sheet_ok(quad, bgr.shape):
-            ref = (i, quad, *features(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)))
+            ref = (i, quad, *features(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), side))
             break
     if ref is None:
-        return page_id, None, []
+        return page_id, None, [], 0
     ref_id, ref_quad, ref_pts, ref_desc = ref
-    rows = []
+    found, outlines = [], [ref_quad]
     for i in ids:
-        g = cv2.imread(str(RAW / "train" / f"{i}.jpg"), cv2.IMREAD_GRAYSCALE)
-        hh, inl = homography(*features(g), ref_pts, ref_desc)
+        bgr = cv2.imread(str(RAW / "train" / f"{i}.jpg"), cv2.IMREAD_COLOR)
+        g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        hh, inl = homography(*features(g, side), ref_pts, ref_desc)
         if hh is None:
             continue
+        found.append((i, g.shape, inl, hh))
+        if robust and i != ref_id:
+            quad, fit = find_sheet(bgr)
+            if quad is not None and fit > 0.97 and sheet_ok(quad, bgr.shape):
+                outlines.append(order(cv2.perspectiveTransform(quad.reshape(1, 4, 2).astype(np.float64), hh)[0]))
+    if robust and len(outlines) >= 3:
+        ref_quad = np.median(np.stack(outlines), axis=0).astype(np.float32)
+    rows = []
+    for i, shape, inl, hh in found:
         q = cv2.perspectiveTransform(ref_quad.reshape(1, 4, 2).astype(np.float64), np.linalg.inv(hh))[0]
         q = order(q)
-        rows.append([i, g.shape[1], g.shape[0], inl, *(q / [g.shape[1], g.shape[0]]).ravel().tolist()])
-    return page_id, ref_id, rows
+        rows.append([i, shape[1], shape[0], inl, *(q / [shape[1], shape[0]]).ravel().tolist(), ref_id,
+                     *hh.ravel().tolist()])
+    return page_id, ref_id, rows, len(outlines)
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--candidates", type=int, default=20)
+    p.add_argument("--robust", action="store_true", help="the reference outline as the median of the page's clean outlines")
+    p.add_argument("--out", default="corners.csv")
+    p.add_argument("--runs", type=int, default=1, help="registrations per photograph; the corners are their median")
     args = p.parse_args()
     df = pd.read_csv(RAW / "train.csv")
     jobs = []
     for page_id, g in df.groupby("page_id"):
         sharp = g[g.eval_ok == 1].sort_values("usability", ascending=False).image_id[: args.candidates]
-        jobs.append((int(page_id), list(g.image_id), list(sharp)))
-    with Pool(args.workers) as pool:
-        got = list(pool.imap_unordered(_page_job, jobs))
-    rows = [r for _, _, rs in got for r in rs]
-    cols = ["image_id", "width", "height", "inliers"] + [f"{a}{k}" for k in range(4) for a in "xy"]
-    out = pd.DataFrame(rows, columns=cols)
+        jobs.append((int(page_id), list(g.image_id), list(sharp), args.robust))
+    cols = (["image_id", "width", "height", "inliers"] + [f"{a}{k}" for k in range(4) for a in "xy"]
+            + ["ref_id"] + [f"h{k}" for k in range(9)])        # h: the photograph -> reference homography
+    xy = [f"{a}{k}" for k in range(4) for a in "xy"]
+    runs = []
+    # each run finds the SIFT keypoints at another scale (1024 px, then 64 px steps around it): the same photograph
+    # registered from different keypoints
+    sides = [MATCH_SIDE + 64 * (k - args.runs // 2) for k in range(args.runs)]
+    for side in sides:
+        with Pool(args.workers) as pool:
+            got = list(pool.imap_unordered(_page_job, [j + (side,) for j in jobs]))
+        runs.append(pd.DataFrame([r for _, _, rs, _ in got for r in rs], columns=cols).set_index("image_id"))
+    out = runs[0].copy()
+    if args.runs > 1:
+        # the page's corners lie outside the matched text, so a small change of the keypoints moves them (one
+        # photograph in fourteen by more than 1 % of the side): the corners are the median over the runs, and `spread` (the largest
+        # distance of a run's corner from the median, as a share of the side) says how far to trust them
+        ids_all = sorted(set.intersection(*[set(r.index) for r in runs]))
+        stack = np.stack([r.loc[ids_all, xy].to_numpy() for r in runs])
+        med = np.median(stack, axis=0)
+        out = out.loc[ids_all]
+        out[xy] = med
+        out["spread"] = np.abs(stack - med).max(axis=(0, 2))
+        print(f"spread over {args.runs} runs: median {np.median(out.spread) * 100:.2f} %, "
+              f"above 2 %: {(out.spread > 0.02).sum()} photographs")
+    out = out.reset_index()
     OUT.mkdir(parents=True, exist_ok=True)
-    out.to_csv(OUT / "corners.csv", index=False)
-    refs = {pid: ref for pid, ref, _ in got}
+    out.to_csv(OUT / args.out, index=False)
+    refs = {pid: ref for pid, ref, _, _ in got}   # the last run's
+    if args.robust:
+        n = [k for _, ref, _, k in got if ref is not None]
+        print(f"outlines per page for the median: median {int(np.median(n))}, min {min(n)}")
     missing = [pid for pid, ref in refs.items() if ref is None]
-    print(f"{len(out)} of {len(df)} photographs have a sheet -> {OUT / 'corners.csv'}; "
+    print(f"{len(out)} of {len(df)} photographs have a sheet -> {OUT / args.out}; "
           f"{len(refs) - len(missing)} of {len(refs)} pages have a reference; without one: {missing}")
 
 
