@@ -1,7 +1,7 @@
 # Row 58's recipe with a DINOv2 ViT-B/14 (self-supervised on 142 M curated images, with registers) instead of SigLIP 2:
 # lectures 6-7 name DINOv2 the other excellent transformer backbone, and its pretraining uses blur as an augmentation, so
 # its features keep track of sharpness. Patch 14: 55 x 39 tokens at 768 x 543; ImageNet normalisation (its own).
-# Kaggle: kaggle/push.sh configs/dinov2_b14_768_sheet2_bce.yaml models/dinov2_b14_768_sheet2_bce
+# Kaggle T4 (float16) failed its sanity check; Modal L4 (bfloat16): .venv/bin/modal run --detach kaggle/modal_app.py --config configs/dinov2_b14_768_sheet2_bce.yaml --out models/dinov2_b14_768_sheet2_bce
 seed: 42
 
 data:
