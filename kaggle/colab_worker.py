@@ -185,6 +185,11 @@ def run(job: dict) -> None:
 
 
 def main() -> None:
+    import torch
+    if not torch.cuda.is_available():         # Colab hands out a CPU-only runtime when the GPU quota is used up
+        print("no GPU in this runtime (Colab's usage limit?): stopping, so that no job trains on the CPU for days",
+              flush=True)
+        return
     WORK.mkdir(parents=True, exist_ok=True)
     # Colab's image has torch, torchvision, opencv, pandas and PyYAML; the rest of what the code imports
     sh("pip install -q wandb==0.18.3 timm==1.0.20 huggingface_hub==0.36.2", check=False)
