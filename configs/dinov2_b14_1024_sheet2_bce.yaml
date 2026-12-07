@@ -1,6 +1,7 @@
 # Row 62's DINOv2 ViT-B/14 at 1024 px (canvas 1024 x 724, 73 x 52 patch tokens): row 58's SigLIP 2 gained 0.004 from
 # 1024 px (0.0997 against 0.1038 without TTA), most of it on the smallest pages, of which the test has twice the
-# training set's share (scripts/sheet_geometry.py). Modal L4.
+# training set's share (scripts/sheet_geometry.py). Folds on the Modal L4; the all-data model on a Kaggle T4 (float16):
+#     kaggle/push.sh configs/dinov2_b14_1024_sheet2_bce.yaml models/dinov2_b14_1024_sheet2_bce_all snap-dinov2-1024-all all
 seed: 42
 
 data:
@@ -28,7 +29,8 @@ train:
   accumulate: 4                  # the 16 as four batches of 4 with the gradients summed (memory of a 15 GB T4)
   lr: 1.0e-3                     # the head's learning rate
   backbone_lr: 0.03              # the transformer at 3e-5 (lecture 6: fine-tune pretrained ViTs gently)
-  sanity_backbone_lr: 0.3        # scripts/sanity.py only: overfitting one batch in 100 steps needs a faster backbone
+  sanity_backbone_lr: 0.03       # scripts/sanity.py only: at 0.3 DINOv2 diverged in float16 on the T4 (row 71); the Modal L4 (bfloat16) passed at 0.3
+  sanity_steps: 200              # scripts/sanity.py only: at 3e-5 one batch needs more than 100 steps to reach a tenth (the 1280 px trial)
   sanity_seed_tolerance: 1.0e-3   # scripts/sanity.py only: fused attention is not bit-reproducible on a GPU
   weight_decay: 0.05             # the usual for transformers
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate

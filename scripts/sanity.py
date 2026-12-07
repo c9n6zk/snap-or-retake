@@ -95,7 +95,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Checks before training")
     ap.add_argument("--config", default=None)
     ap.add_argument("--n", type=int, default=16, help="photographs in the batch")
-    ap.add_argument("--steps", type=int, default=100, help="steps of the overfitting check")
+    ap.add_argument("--steps", type=int, default=None,
+                    help="steps of the overfitting check; default: the config's train.sanity_steps, else 100")
     ap.add_argument("--lr", type=float, default=None, help="the head's rate; default: the config's train.lr")
     a = ap.parse_args()
 
@@ -105,6 +106,9 @@ def main() -> None:
     # train.sanity_backbone_lr: a larger backbone rate for these checks only, for a config whose backbone learns
     # too slowly (a transformer at 3e-5) to overfit one batch in 100 steps; the training run keeps backbone_lr
     backbone_lr = float(cfg["train"].get("sanity_backbone_lr", cfg["train"].get("backbone_lr", 1.0)))
+    # train.sanity_steps: more steps for the overfitting check, for a transformer that float16 on a T4 keeps at its
+    # gentle training rate: at 3e-5 DINOv2 needs more than 100 steps to reach a tenth (0.0619 -> 0.0087, 1280 px)
+    steps = a.steps if a.steps is not None else int(cfg["train"].get("sanity_steps", 100))
     dev = device()
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
@@ -141,9 +145,9 @@ def main() -> None:
     # stays or rises).
     start = time.time()
     kind = cfg["train"].get("loss", "mse")
-    losses = train_steps(model, x, y, a.steps, lr, backbone_lr, amp, dev, kind)
+    losses = train_steps(model, x, y, steps, lr, backbone_lr, amp, dev, kind)
     report(losses[-1] < max(1e-3, losses[0] / 10), "overfit one batch",
-           f"loss {losses[0]:.4f} -> {losses[-1]:.5f} in {a.steps} steps, {time.time() - start:.0f} s "
+           f"loss {losses[0]:.4f} -> {losses[-1]:.5f} in {steps} steps, {time.time() - start:.0f} s "
            f"(should end below 0.001, or at a tenth)")
 
     # 4. The same seed twice: five steps each, from the same seed.
