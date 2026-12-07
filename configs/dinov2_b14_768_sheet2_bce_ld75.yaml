@@ -1,7 +1,6 @@
-# Row 58's SigLIP 2 ViT-B/16 (seed 42) with layer-wise learning-rate decay (train.layer_decay 0.75; src/optim.py), as
-# in BEiT and the CLIP fine-tuning recipes: the top of the transformer at 1e-4, each block below at 0.75 of the one above,
-# block 0 at 3e-6, the embeddings at 2e-6 (row 58: all of it at 3e-5). The ViT-L of row 61 was best by epoch 3 and then
-# stalled: the low, general layers drifting while the network overfits the 40 layouts. Modal L4.
+# Row 62's DINOv2 ViT-B/14 with layer-wise learning-rate decay (train.layer_decay 0.75; src/optim.py), as in BEiT and
+# the CLIP and DINOv2 fine-tuning recipes: the top of the transformer at 1e-4, each block below at 0.75 of the one above,
+# block 0 at 3e-6 (row 62: all of it at 3e-5); the low, general layers move least. Modal L4.
 seed: 42
 
 data:
@@ -17,7 +16,7 @@ split:
   n_folds: 4                     # the 6 strict units of the training set in 4 folds
 
 model:
-  name: timm/vit_base_patch16_siglip_gap_512.v2_webli   # SigLIP 2 ViT-B/16 (timm==1.0.20; src/model.py TokenMap)
+  name: timm/vit_base_patch14_reg4_dinov2.lvd142m   # DINOv2 ViT-B/14 with 4 registers (timm==1.0.20; src/model.py TokenMap)
   drop_path: 0.1                 # stochastic depth
   pretrained: true               # false: the same network from random weights
   freeze: none                   # none | trunk (only the last stage and the head learn) | backbone (only the head)
