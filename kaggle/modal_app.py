@@ -97,7 +97,7 @@ def finish(config: str, out: str, folds: str) -> dict:
     if folds == "all":
         ck = next(Path(dst).glob("*_foldall_*.pt"))
         _sh(f"python -m src.predict {ck} --tta {tta} --out {dst}/submissions/{name}_all.csv")
-    else:
+    elif sorted(folds.split(",")) == ["0", "1", "2", "3"]:
         report["oof"] = _sh(f"python scripts/oof.py {dst}").strip().splitlines()[-1]
         if tta != "none":
             _sh(f"python scripts/tta_val.py {dst} --tta {tta} --out {dst}/tta")
@@ -119,7 +119,10 @@ def orchestrate(config: str, out: str, folds: str) -> dict:
     ok = [r for r in results if isinstance(r, dict)]
     report = {"config": config, "gpu": GPU, "folds": [r if isinstance(r, dict) else repr(r) for r in results]}
     if len(ok) == len(ks):
-        report.update(finish.remote(config, out, folds))
+        try:
+            report.update(finish.remote(config, out, folds))
+        except Exception as e:                # the cost is still recorded
+            report["finish_error"] = repr(e)
     gpu_h = (sum(r["seconds"] for r in ok) + report.get("finish_seconds", 0)) / 3600
     report["gpu_hours"] = round(gpu_h, 2)
     report["cost_usd"] = round(gpu_h * (GPU_PRICE[GPU] + CPU * 0.0473 + MEMORY / 1024 * 0.0080), 2)
