@@ -203,7 +203,9 @@ def main() -> None:
     # scheduler is stepped after every batch, so `total` counts batches.
     # train.betas (default PyTorch's 0.9, 0.999): lecture 5 starts from beta2 0.95, since the second moment
     # needs about 1 / (1 - beta2) steps to settle and a whole run here is about a thousand
-    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0)),
+    # train.layer_decay (vision transformers): each block below learns at that fraction of the one above (src/optim.py)
+    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0),
+                                         t.get("layer_decay")),
                             lr=t["lr"], betas=tuple(t.get("betas", (0.9, 0.999))))
     total = t["epochs"] * (len(train_dl) // accumulate)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
