@@ -1,0 +1,132 @@
+"""A submission from its recipe: the fold blend by group weight, the all-data models, and the two mixed.
+
+    python scripts/final_blend.py configs/blend16.yaml            # scores the fold blend, writes the submission
+    python scripts/final_blend.py configs/blend16.yaml --score    # only the out-of-fold scores
+    python scripts/final_blend.py configs/blend16.yaml --predict  # first every member's test prediction from its checkpoints
+
+With --predict, each member's submissions/<name>.csv is written anew by src.predict from its checkpoints (TTA hflip):
+a fold member `<x>_tta` from the four models/<x>/*_fold?_*.pt, an all-data member `<x>_all` from
+models/<x>_all/*_foldall_*.pt (README, "The checkpoints"). On another GPU, or in another precision, the predictions
+differ from the uploaded ones by the usual floating-point noise (about 1e-3 per photograph).
+
+A recipe (configs/blend*.yaml) has two parts, each a list of groups with a weight and members that share it equally:
+
+- `folds`: experiments trained on the four folds. Each member `<name>` has the four validation files of its fold
+  models, with TTA, in models/<name>/ (scripts/tta_val.py, kaggle/fetch.sh) and its test predictions, the mean of its
+  four fold models with TTA, in submissions/<name>.csv (src/predict.py). The blend is scored out of fold exactly as
+  scripts/blend.py scores one: the eval_ok photographs, pooled over the folds; with data/work/test_weights_sheet.csv
+  (scripts/sheet_geometry.py) also weighted to the test set's page sizes.
+- `all`: the same recipes trained on every photograph (`--fold all`), submissions/<name>.csv each. They cannot be
+  scored out of fold; their weight comes from row 37's measurement (models on more photographs beside the fold
+  models beat either) and is checked only on the public leaderboard.
+
+The submission is `all_share` of the all-data part and the rest of the fold blend: submissions/<recipe>_folds_tta.csv,
+submissions/<recipe>_all.csv and submissions/<recipe>_all<share %>_tta.csv, written with scripts/mix.py as the
+uploaded files were (each member's weight rounded to six decimals, every file to five), so a rebuild from the same
+member files is identical to the uploaded one. Nothing here looks at the test photographs: the weights are fixed in
+the recipe, and each member's test prediction depends on one photograph and that member's frozen weights.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blend import TARGET, oof_table, rmse  # noqa: E402
+import mix  # noqa: E402
+
+TEST_WEIGHTS = Path("data/work/test_weights_sheet.csv")
+
+
+def members(groups: list[dict]) -> list[tuple[str, float]]:
+    """(name, weight) of every member: the group's weight split equally, rounded to six decimals."""
+    out = []
+    for g in groups:
+        for m in g["members"]:
+            out.append((m, round(float(g["weight"]) / len(g["members"]), 6)))
+    return out
+
+
+def score(folds: list[tuple[str, float]]) -> None:
+    tables = [oof_table(f"models/{n}") for n, _ in folds]
+    base = tables[0]
+    for (n, _), t in zip(folds, tables):
+        if not base.index.equals(t.index):
+            sys.exit(f"models/{n} does not cover the same photographs as models/{folds[0][0]}")
+    ok = base["eval_ok"].to_numpy() == 1
+    y, fold = base[TARGET].to_numpy()[ok], base["fold"].to_numpy()[ok]
+    w = np.array([wt for _, wt in folds])
+    p = np.stack([t["pred"].to_numpy()[ok] for t in tables], axis=1) @ w / w.sum()
+    for k in np.unique(fold):
+        print(f"  fold {k}: {rmse(y[fold == k], p[fold == k]):.4f} on {int((fold == k).sum())}")
+    line = f"fold blend: out-of-fold RMSE {rmse(y, p):.4f} on {len(y)} photographs"
+    if TEST_WEIGHTS.exists():
+        tw = base.index[ok].map(pd.read_csv(TEST_WEIGHTS).set_index("image_id")["w"]).fillna(1.0).to_numpy()
+        line += f", test-weighted by page size {np.sqrt(np.sum(tw * (p - y) ** 2) / np.sum(tw)):.4f}"
+    print(line)
+
+
+def checkpoints(name: str) -> list[Path]:
+    """The checkpoints behind a member's test prediction: four fold models, or one all-data model."""
+    if name.endswith("_all_all"):
+        found, want = sorted(Path(f"models/{name[:-4]}").glob("*_foldall_*.pt")), 1
+    elif name.endswith("_tta"):
+        found, want = sorted(Path(f"models/{name[:-4]}").glob("*_fold[0-3]_*.pt")), 4
+    else:
+        sys.exit(f"{name}: a member is <experiment>_tta (fold models) or <experiment>_all_all (all-data model)")
+    if len(found) != want:
+        sys.exit(f"{name}: expected {want} checkpoint(s) in models/{name[:-4]}, found {len(found)}")
+    return found
+
+
+def predict(names: list[str]) -> None:
+    for i, n in enumerate(names, 1):
+        print(f"[{i}/{len(names)}] {n}", flush=True)
+        cmd = [sys.executable, "-m", "src.predict", *map(str, checkpoints(n)), "--tta", "hflip",
+               "--out", f"submissions/{n}.csv"]
+        subprocess.run(cmd, check=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("recipe", help="configs/blend*.yaml")
+    ap.add_argument("--score", action="store_true", help="only score the fold blend out of fold")
+    ap.add_argument("--predict", action="store_true", help="first write every member's test prediction anew")
+    a = ap.parse_args()
+    recipe = yaml.safe_load(Path(a.recipe).read_text())
+    name, share = Path(a.recipe).stem, float(recipe["all_share"])
+    folds, alls = members(recipe["folds"]), members(recipe["all"])
+    print(f"{name}: {len(folds)} fold experiments ({4 * len(folds)} fold models), {len(alls)} all-data models, "
+          f"the all-data part at {share:.0%}")
+    absent = [n for n, _ in folds if len(list(Path(f"models/{n}").glob("*_val.csv"))) != 4]
+    if absent and not a.score:
+        print(f"not scored: no validation files in models/{absent[0]}" + (f" and {len(absent) - 1} more" if len(absent) > 1 else ""))
+    else:
+        score(folds)
+    if a.score:
+        return
+    if a.predict:
+        for n, _ in folds + alls:
+            checkpoints(n)                       # every checkpoint in place before the first hour of predicting
+        predict([n for n, _ in folds + alls])
+
+    missing = [f"submissions/{n}.csv" for n, _ in folds + alls if not Path(f"submissions/{n}.csv").exists()]
+    if missing:
+        sys.exit("missing test predictions (python -m src.predict <checkpoints> --tta hflip --out <file>):\n  "
+                 + "\n  ".join(missing))
+    pairs = lambda ms: [x for n, w in ms for x in (f"submissions/{n}.csv", str(w))]  # noqa: E731
+    f_out, a_out = f"submissions/{name}_folds_tta.csv", f"submissions/{name}_all.csv"
+    out = f"submissions/{name}_all{int(round(share * 100))}_tta.csv"
+    mix.main(pairs(folds) + ["--out", f_out])
+    mix.main(pairs(alls) + ["--out", a_out])
+    mix.main([f_out, str(round(1 - share, 3)), a_out, str(share), "--out", out])
+
+
+if __name__ == "__main__":
+    main()
