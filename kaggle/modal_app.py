@@ -55,8 +55,8 @@ def _setup() -> None:
     """The repository's data/ pointing at the volume, as the code expects it."""
     os.chdir("/root/repo")
     os.makedirs("data/work", exist_ok=True)
-    links = [("data/raw", "/vol/raw")] + [(f"data/work/{d}", f"/vol/work/{d}") for d in sorted(os.listdir("/vol/work"))
-                                          if d.startswith("sheet")]     # sheet2 (bilinear), sheet4 (bicubic, data.rectify)
+    # every folder of the volume's work/: sheet2 (bilinear), sheet4 (bicubic, data.rectify), pretext (model.init)
+    links = [("data/raw", "/vol/raw")] + [(f"data/work/{d}", f"/vol/work/{d}") for d in sorted(os.listdir("/vol/work"))]
     for link, target in links:
         if not os.path.lexists(link):
             os.symlink(target, link)
