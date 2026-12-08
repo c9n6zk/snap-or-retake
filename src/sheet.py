@@ -262,6 +262,14 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
             if not src.exists():
                 resize_photo(RAW / split / f"{i}.jpg", src, 1024)
         todo[split] = [i for i in ids if not (Path(work) / f"{split}_{A4[1]}" / f"{i}.jpg").exists()]
+    # the interpolation a cache was written with, so that a changed data.rectify cannot silently reuse it
+    # (a cache without the note is sheet2's, written with "area")
+    note = Path(work) / "rectify.txt"
+    made = note.read_text().strip() if note.exists() else ("area" if any(Path(work).glob("*_1448/*.jpg")) else None)
+    if made is not None and made != interp:
+        raise SystemExit(f"{work} was rectified with {made!r}, the config asks for {interp!r}: use another data.work")
+    Path(work).mkdir(parents=True, exist_ok=True)
+    note.write_text(interp + "\n")
     if not any(todo.values()):
         return
     dev = device()
@@ -272,8 +280,12 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
         c = corners_of(model, ids, split)
         dst = Path(work) / f"{split}_{A4[1]}"
         dst.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids).to_csv(
-            Path(work) / f"pred_{split}.csv", index=False)
+        corners = pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids)
+        known = Path(work) / f"pred_{split}.csv"
+        if known.exists():                       # photographs rectified by an earlier run keep their corners
+            old = pd.read_csv(known)
+            corners = pd.concat([old[~old.image_id.isin(ids)], corners], ignore_index=True)
+        corners.to_csv(known, index=False)
 
         def one(j):
             img = cv2.imread(str(RAW / split / f"{ids[j]}.jpg"))
@@ -285,7 +297,7 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
 
 
 def cmd_rectify(args) -> None:
-    rectify_all(args.weights, args.work)
+    rectify_all(args.weights, args.work, args.interp)
 
 
 def main() -> None:
@@ -297,6 +309,7 @@ def main() -> None:
     p.add_argument("--out", default="models/sheet/sheet.pt")
     p.add_argument("--weights", default="models/sheet/sheet.pt")
     p.add_argument("--work", default=str(WORK))
+    p.add_argument("--interp", choices=["area", "cubic"], default="area", help="rectify: data.rectify (area runs as bilinear)")
     p.add_argument("--kind", choices=["heat", "regress"], default="heat")
     p.add_argument("--labels", default="corners.csv", help="in data/work/sheet: corners.csv, or corners_med.csv (the median of five registrations)")
     args = p.parse_args()
