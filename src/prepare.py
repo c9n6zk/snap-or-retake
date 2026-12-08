@@ -27,7 +27,7 @@ def main() -> None:
         # the network reads the photographs rectified to a flat A4, never plain resized copies
         from src.sheet import A4, rectify_all
         assert cfg["data"]["cache_size"] == A4[1], f"a data.sheet config reads <work>/<split>_{A4[1]}"
-        rectify_all(cfg["data"]["sheet"], cfg["data"]["work"])
+        rectify_all(cfg["data"]["sheet"], cfg["data"]["work"], cfg["data"].get("rectify", "area"))
         print(f"done: {cfg['data']['work']}")
         return
     sizes = [cfg["data"]["cache_size"]]

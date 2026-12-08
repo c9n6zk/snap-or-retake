@@ -221,11 +221,16 @@ def corners_of(model: SheetNet, ids, split: str, batch: int = 32) -> np.ndarray:
 
 # ------------------------------------------------------------------ rectification
 
-def rectify(img: np.ndarray, corners: np.ndarray) -> np.ndarray:
+def rectify(img: np.ndarray, corners: np.ndarray, interp: str = "area") -> np.ndarray:
     """The photograph warped so that the sheet is an upright A4 filling the frame, a thin margin kept.
 
     `corners` as fractions of width and height, clockwise from the top-left. The long sides become
     vertical; whether the page ends up upside down is left open, as the label does not depend on it.
+
+    `interp` (data.rectify): "area", the sheet2 caches' choice, which warpPerspective does not support and
+    silently runs as bilinear; "cubic" keeps the fine detail the label is about (measured on 40 sheets at the
+    1024 px canvas: 1.37 times the Laplacian variance of bilinear, 1.53 times on the smallest fifth of the pages,
+    which rectification enlarges).
     """
     h, w = img.shape[:2]
     q = corners.reshape(4, 2) * [w, h]
@@ -237,11 +242,12 @@ def rectify(img: np.ndarray, corners: np.ndarray) -> np.ndarray:
     mx, my = MARGIN * W, MARGIN * H
     dst = np.array([[mx, my], [W - mx, my], [W - mx, H - my], [mx, H - my]], np.float32)
     m = cv2.getPerspectiveTransform(q.astype(np.float32), dst)
-    return cv2.warpPerspective(img, m, (W, H), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_CONSTANT,
+    flag = {"area": cv2.INTER_AREA, "cubic": cv2.INTER_CUBIC}[interp]
+    return cv2.warpPerspective(img, m, (W, H), flags=flag, borderMode=cv2.BORDER_CONSTANT,
                                borderValue=(128, 128, 128))
 
 
-def rectify_all(weights: str | Path, work: str | Path = WORK) -> None:
+def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "area") -> None:
     """Every training and test photograph rectified with the detector `weights`, into <work>/{split}_1448.
 
     Idempotent: a photograph already rectified is skipped. The detector reads the 1024 px copies of
@@ -271,7 +277,7 @@ def rectify_all(weights: str | Path, work: str | Path = WORK) -> None:
 
         def one(j):
             img = cv2.imread(str(RAW / split / f"{ids[j]}.jpg"))
-            cv2.imwrite(str(dst / f"{ids[j]}.jpg"), rectify(img, c[j]), [cv2.IMWRITE_JPEG_QUALITY, 95])
+            cv2.imwrite(str(dst / f"{ids[j]}.jpg"), rectify(img, c[j], interp), [cv2.IMWRITE_JPEG_QUALITY, 95])
 
         with ThreadPoolExecutor(12) as ex:
             list(ex.map(one, range(len(ids))))
