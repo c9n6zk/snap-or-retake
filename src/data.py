@@ -198,8 +198,11 @@ class Photos(Dataset):
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
                  max_shift: int = 16, aspect: float = 1.0, flip_vertical: bool = False,
                  crop_min: float = 1.0, weights=None, color: bool = False, tiles=None, aux=None,
-                 perspective: float = 0.0, flatten: bool = False):
+                 perspective: float = 0.0, flatten: bool = False, alt_paths=None):
         self.paths = list(paths)
+        # data.views (training only): the same photograph from other rectification caches (other corner detectors),
+        # one of them or the main one drawn at random each time: the corner detector's error as an augmentation
+        self.alt_paths = None if not alt_paths else [list(p) for p in alt_paths]
         # model.aux side targets per photograph, (n, 3): standardised size, language, family index; NaN where
         # unknown (pseudo-labelled test photographs). With them each item has a fourth element.
         self.aux = None if aux is None else np.asarray(aux, np.float32)
@@ -218,7 +221,11 @@ class Photos(Dataset):
         return len(self.paths)
 
     def __getitem__(self, i: int):
-        x = letterbox(self.paths[i], self.size, self.aspect, self.color,
+        path = self.paths[i]
+        if self.augment and self.alt_paths:
+            k = np.random.randint(len(self.alt_paths) + 1)
+            path = path if k == 0 else self.alt_paths[k - 1][i]
+        x = letterbox(path, self.size, self.aspect, self.color,
                       jitter=self.perspective if self.augment else 0.0, flatten=self.flatten)
         if self.augment:                        # the same moves on (H, W) and on (H, W, 3)
             H, W = canvas(self.size, self.aspect)
@@ -267,11 +274,14 @@ def photos(cfg: dict, split: str, image_ids, targets=None, augment: bool = False
     if d.get("tiles"):                      # data.tiles: {n: 4, size: 384, cache_size: 2048}
         tl = (int(d["tiles"]["n"]), int(d["tiles"]["size"]),
               [cache_path(cfg, s, i, d["tiles"].get("cache_size", 2048)) for s, i in pairs])
+    alt = None
+    if augment and d.get("views"):          # data.views: other rectification caches, drawn at random while training
+        alt = [[cache_path({**cfg, "data": {**d, "work": v}}, s, i) for s, i in pairs] for v in d["views"]]
     return Photos([cache_path(cfg, s, i) for s, i in pairs], targets,
                   size=d["image_size"], augment=augment, max_shift=t["max_shift"],
                   aspect=d.get("aspect", 1.0), flip_vertical=t.get("flip_vertical", False),
                   crop_min=t.get("crop_min", 1.0), weights=weights, color=d.get("color", False), tiles=tl, aux=aux,
-                  perspective=t.get("perspective", 0.0), flatten=d.get("flatten", False))
+                  perspective=t.get("perspective", 0.0), flatten=d.get("flatten", False), alt_paths=alt)
 
 
 def to_device(x, dev: torch.device):

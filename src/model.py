@@ -195,7 +195,8 @@ class PretrainedCNN(nn.Module):
                         widths.append(h.shape[1])
             self.level_norms = nn.ModuleList(nn.LayerNorm(2 * c) for c in widths)
             extra = 2 * sum(widths)
-        self.head = nn.Linear((3 if pooling == "attn" else 2) * width + extra, max(1, int(bins)))
+        # pooling "meanmaxstd": the standard deviation over positions as a third vector (how unevenly sharp the page is)
+        self.head = nn.Linear((3 if pooling in ("attn", "meanmaxstd") else 2) * width + extra, max(1, int(bins)))
         # model.aux: side outputs trained on the training metadata (forward_aux; train.py), never inputs: the
         # type size, the language and the document family of the printed page, so that the features have to
         # say how big the text is and what kind of page it is, which decides how much blur the OCR survives.
@@ -261,6 +262,8 @@ class PretrainedCNN(nn.Module):
         else:
             f = self.tail(self.trunk(x))
         pooled = [f.mean((2, 3)), f.amax((2, 3))] + early
+        if self.pooling == "meanmaxstd":
+            pooled.append(f.float().std((2, 3)).to(f.dtype))
         if self.pooling == "attn":
             a = torch.softmax(self.attn(f).flatten(1).float(), dim=1)           # (N, H*W), sums to 1
             pooled.append((f.flatten(2).float() * a.unsqueeze(1)).sum(2).to(f.dtype))

@@ -70,3 +70,15 @@ def loss_fn(out: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None, k
         return e.mean()
     w = w.float()
     return (w * e).sum() / w.sum().clamp_min(1e-8)
+
+
+def rank_loss(out: torch.Tensor, y: torch.Tensor, margin: float = 0.02) -> torch.Tensor:
+    """train.rank_weight: a pairwise ranking loss within the batch, beside the main loss: for every two photographs whose
+    labels differ by more than `margin`, a logistic loss on the difference of their logits in the labels' order (the
+    rank terms of the NTIRE quality-assessment winners); the logit's scale stays the main loss's to set."""
+    z, y = out.float(), y.float()
+    dy, dz = y[:, None] - y[None, :], z[:, None] - z[None, :]
+    m = dy.abs() > margin
+    if not m.any():
+        return z.new_zeros(())
+    return torch.nn.functional.softplus(-torch.sign(dy) * dz)[m].mean()

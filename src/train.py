@@ -43,7 +43,7 @@ from src import tracking
 from src.config import autocast, device, grad_scaler, load_config, seed_everything
 from src.data import TARGET, Photos, assign_folds, photos, pseudo_table, to_device, train_table, worker_init
 from src.evaluate import predict, rmse
-from src.loss import loss_fn
+from src.loss import loss_fn, rank_loss
 from src.model import AUX_CLASSES
 from src.model import build_model
 from src.optim import lr_at, param_groups
@@ -131,6 +131,8 @@ def main() -> None:
             print(f"train_fraction {frac}: {len(keep)} of {len(layouts)} training layouts")
     # Pseudo-labelled test photographs join the training rows when the config
     # names them (src/data.py, pseudo_table); never the validation rows.
+    if cfg["split"].get("train_eval_ok_only"):     # the 47 eval_ok = 0 uploads (768 x 1024, heavily downscaled) left out
+        tr = tr[tr["eval_ok"] == 1]
     tr = tr.assign(split="train", weight=1.0)
     # data.sample_weights (scripts/sharpness.py): each training photograph counts as much as its kind is
     # common in the test set (domain adaptation on the test pixels); the validation rows are never weighted
@@ -251,6 +253,8 @@ def main() -> None:
             # stays in [0, 1] like the label, the loss is the square of the metric.
             main = loss_fn(logit, y, w, t.get("loss", "mse"))
             loss = main + aux_loss(side, batch[3].to(dev), aux_w) if aux_w else main
+            if t.get("rank_weight"):                # train.rank_weight: pairwise ranking within the batch (src/loss.py)
+                loss = loss + float(t["rank_weight"]) * rank_loss(logit, y)
             scaler.scale(loss / accumulate).backward()
             # the squared error of the prediction for the log, whatever the training loss and the side
             # outputs (train_rmse stays an RMSE)
