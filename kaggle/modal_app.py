@@ -55,7 +55,9 @@ def _setup() -> None:
     """The repository's data/ pointing at the volume, as the code expects it."""
     os.chdir("/root/repo")
     os.makedirs("data/work", exist_ok=True)
-    for link, target in (("data/raw", "/vol/raw"), ("data/work/sheet2", "/vol/work/sheet2")):
+    links = [("data/raw", "/vol/raw")] + [(f"data/work/{d}", f"/vol/work/{d}") for d in sorted(os.listdir("/vol/work"))
+                                          if d.startswith("sheet")]     # sheet2 (bilinear), sheet4 (bicubic, data.rectify)
+    for link, target in links:
         if not os.path.lexists(link):
             os.symlink(target, link)
 
