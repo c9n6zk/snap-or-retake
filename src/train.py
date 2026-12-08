@@ -193,6 +193,15 @@ def main() -> None:
     # checkpoint and predict.py applies exactly the same standardisation.
     dev = device()
     model = build_model(cfg, prior=float(tr.loc[tr["split"] == "train", TARGET].mean()))
+    # model.init: the backbone from a checkpoint of the same network trained on another task first (the motion blur
+    # ranking of scripts/blur_pretext.py, which never sees a label); the head keeps its fresh start at the prior
+    if cfg["model"].get("init"):
+        sd = torch.load(cfg["model"]["init"], map_location="cpu", weights_only=False)["state_dict"]
+        sd = {k: v for k, v in sd.items() if not k.startswith(("head.", "aux."))}
+        missing, unexpected = model.load_state_dict(sd, strict=False)
+        if unexpected or any(not k.startswith(("head.", "aux.")) for k in missing):
+            raise SystemExit(f"model.init {cfg['model']['init']}: not this network ({missing[:3]}, {unexpected[:3]})")
+        print(f"backbone from {cfg['model']['init']} ({len(sd)} tensors)")
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
         mean, std = pixel_stats(photos(cfg, tr["split"], tr["image_id"]))
         model.in_mean.fill_(mean)

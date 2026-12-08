@@ -127,6 +127,12 @@ def letterbox(path: Path, size: int, aspect: float = 1.0, color: bool = False, j
         dst = (src + np.random.uniform(-jitter, jitter, (4, 2)) * [w, h]).astype(np.float32)
         im = cv2.warpPerspective(im, cv2.getPerspectiveTransform(src, dst), (w, h), flags=cv2.INTER_CUBIC,
                                  borderMode=cv2.BORDER_CONSTANT, borderValue=(GREY,) * 3 if color else GREY)
+    return place(im, H, W, color)
+
+
+def place(im: np.ndarray, H: int, W: int, color: bool = False) -> np.ndarray:
+    """An image scaled to fit the H x W canvas (area averaging when shrinking) and centred on mid-grey: the last
+    step of `letterbox`, also for an image made in memory (scripts/blur_pretext.py)."""
     h, w = im.shape[:2]
     s = min(H / h, W / w)
     if s != 1.0:
