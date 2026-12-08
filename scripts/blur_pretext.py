@@ -55,8 +55,8 @@ def blur(im: np.ndarray, length: float, angle: float) -> np.ndarray:
 class Pairs(Dataset):
     """Each sheet as a pair (less blurred, more blurred) on the config's canvas, mirrored and shifted alike."""
 
-    def __init__(self, paths, H: int, W: int, lmax: float, max_shift: int):
-        self.paths, self.H, self.W, self.lmax, self.max_shift = list(paths), H, W, lmax, max_shift
+    def __init__(self, paths, H: int, W: int, lmax: float, max_shift: int, gap=(0.1, 0.5)):
+        self.paths, self.H, self.W, self.lmax, self.max_shift, self.gap = list(paths), H, W, lmax, max_shift, gap
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -64,8 +64,8 @@ class Pairs(Dataset):
     def __getitem__(self, i: int):
         im = cv2.imread(str(self.paths[i]), cv2.IMREAD_GRAYSCALE)
         r = np.random
-        l1 = r.uniform(0.0, 0.6 * self.lmax)
-        l2 = min(self.lmax, l1 + r.uniform(0.1, 0.5) * self.lmax)
+        l1 = r.uniform(0.0, (1 - self.gap[1]) * self.lmax)
+        l2 = l1 + r.uniform(*self.gap) * self.lmax
         ang = r.uniform(0.0, math.pi)
         a, b = (place(blur(im, ln, ang), self.H, self.W) for ln in (l1, l2))
         if r.rand() < 0.5:
@@ -84,6 +84,8 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--lmax", type=float, default=16.0, help="the longest blur, px of the 1448 px sheet")
+    ap.add_argument("--gap", type=float, nargs=2, default=(0.1, 0.5), help="the second blur longer by this share of lmax (a range)")
+    ap.add_argument("--lr-scale", type=float, default=1.0, help="every learning rate of the config times this")
     a = ap.parse_args()
     cfg = load_config(a.config)
     d, t = cfg["data"], cfg["train"]
@@ -93,13 +95,14 @@ def main() -> None:
     H, W = canvas(d["image_size"], d.get("aspect", 1.0))
     accumulate = int(t.get("accumulate", 1))
     pairs = t["batch_size"] // 2 // accumulate                   # a batch of 16 photographs is 8 pairs
-    dl = DataLoader(Pairs(paths, H, W, a.lmax, t["max_shift"]), batch_size=pairs, shuffle=True, drop_last=True,
+    dl = DataLoader(Pairs(paths, H, W, a.lmax, t["max_shift"], tuple(a.gap)), batch_size=pairs, shuffle=True, drop_last=True,
                     num_workers=t["num_workers"], worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0,
                     generator=torch.Generator().manual_seed(cfg["seed"]))
     dev = device()
     model = build_model(cfg, prior=0.5).to(dev)
-    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0), t.get("layer_decay")),
-                            lr=t["lr"], betas=tuple(t.get("betas", (0.9, 0.999))))
+    lr = t["lr"] * a.lr_scale
+    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], lr, t.get("backbone_lr", 1.0), t.get("layer_decay")),
+                            lr=lr, betas=tuple(t.get("betas", (0.9, 0.999))))
     steps = len(dl) // accumulate
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, a.epochs * steps, t["warmup"]))
     scaler = grad_scaler(dev, t["amp"])
@@ -132,7 +135,7 @@ def main() -> None:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"config": cfg, "state_dict": model.state_dict(),
-                "pretext": {"task": "motion blur ranking", "epochs": a.epochs, "lmax": a.lmax}}, out)
+                "pretext": {"task": "motion blur ranking", "epochs": a.epochs, "lmax": a.lmax, "gap": list(a.gap), "lr_scale": a.lr_scale}}, out)
     print(f"-> {out}")
 
 
