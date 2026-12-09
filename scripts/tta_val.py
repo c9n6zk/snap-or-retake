@@ -31,6 +31,9 @@ def main() -> None:
     ap.add_argument("--sizes", type=int, nargs="*", help="input sizes to average over (multi-scale TTA); "
                                                         "default: the config's predict.sizes, else the training size")
     ap.add_argument("--views", nargs="*", default=[], help="other rectification caches to average over (src/predict.py)")
+    ap.add_argument("--work", help="this rectification cache in place of the config's data.work (one view on its own, "
+                                   "e.g. a hold-out detector's sheet: scripts/honest_views.py)")
+    ap.add_argument("--folds", help="only these fold models, e.g. 0 (default: all four)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
@@ -38,12 +41,14 @@ def main() -> None:
     step = load_config(a.config).get("predict", {}) if a.config else {}
     tta = a.tta or step.get("tta", "none")
     sizes = a.sizes or step.get("sizes")
-    if tta == "none" and not sizes and not a.views:
+    if tta == "none" and not sizes and not a.views and not a.work:
         raise SystemExit("give --tta or --sizes, or --config with predict.tta or predict.sizes")
 
     checkpoints = sorted(p for p in Path(a.folder).glob("*_fold?_*.pt"))
     if len(checkpoints) != 4:
         raise SystemExit(f"expected 4 fold checkpoints in {a.folder}, found {len(checkpoints)}")
+    if a.folds:
+        checkpoints = [c for c in checkpoints if str(c).split("_fold")[1][0] in a.folds.split(",")]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for ck in checkpoints:
@@ -52,7 +57,7 @@ def main() -> None:
         df["fold"] = assign_folds(df, cfg["split"]["column"], cfg["split"]["n_folds"])
         va = df[df["fold"] == int(str(ck).split("_fold")[1][0])]
         per_view = []
-        for work in [cfg["data"]["work"]] + list(a.views):
+        for work in [a.work or cfg["data"]["work"]] + list(a.views):
             c = {**cfg, "data": {**cfg["data"], "work": work}}
             if sizes:
                 per_view.append(predict_sizes(model, c, "train", va["image_id"], sizes, cfg["train"]["amp"], tta,
