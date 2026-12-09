@@ -9,6 +9,8 @@ regressing the eight numbers; 3.5 %). Its output is a function of the one photog
 
     python -m src.sheet train [--kind heat] [--holdout 0] --out models/sheet/heat.pt   # with --holdout: the corner error on a fold
     python -m src.sheet rectify --weights models/sheet/heat.pt --work data/work/sheet2 # <work>/{train,test}_1448/<id>.jpg
+    python -m src.sheet train --size 640 --out models/sheet/heat640.pt                 # the detector at another input size;
+    python -m src.sheet rectify --size 640 --weights models/sheet/heat640.pt --work data/work/sheet13  # rectify at that size
 """
 from __future__ import annotations
 
@@ -32,7 +34,7 @@ from src.data import assign_folds
 RAW = Path("data/raw")
 WORK = Path("data/work/sheet")
 SRC_CACHE = Path("data/work/reference")      # the detector reads the 1024 px copies
-SIZE = 384                                   # the detector's square input
+SIZE = 384                                   # the detector's square input (--size: another one, e.g. heat640.pt's 640)
 A4 = (1024, 1448)                            # width, height of the rectified page (about 125 dpi)
 MARGIN = 0.05                                # the rectified sheet keeps this much of its surroundings on each side
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
@@ -125,8 +127,9 @@ def to_tensor(img: np.ndarray) -> torch.Tensor:
 class Sheets(Dataset):
     """Photographs (1024 px copies) with their corners as fractions of width and height."""
 
-    def __init__(self, ids, corners=None, augment: bool = False, split: str = "train"):
+    def __init__(self, ids, corners=None, augment: bool = False, split: str = "train", size: int = SIZE):
         self.ids, self.corners, self.augment, self.split = list(ids), corners, augment, split
+        self.size = size                 # carried by the dataset: a spawned loader worker never sees a changed SIZE
         self.rng = None                  # made in each loader worker from its own seed (a shared one repeats itself)
 
     def __len__(self):
@@ -135,26 +138,27 @@ class Sheets(Dataset):
     def __getitem__(self, i):
         img = cv2.cvtColor(cv2.imread(str(SRC_CACHE / f"{self.split}_1024" / f"{self.ids[i]}.jpg")), cv2.COLOR_BGR2RGB)
         h, w = img.shape[:2]
-        box, s, left, top = letterbox_rgb(img)
+        box, s, left, top = letterbox_rgb(img, self.size)
         if self.corners is None:
             return to_tensor(box), torch.zeros(8)
         p = self.corners[i].reshape(4, 2) * [w, h] * s + [left, top]
         if self.augment:
             box, p = self._augment(box, p)
-        return to_tensor(box), torch.from_numpy((order(p) / SIZE).ravel().astype(np.float32))
+        return to_tensor(box), torch.from_numpy((order(p) / self.size).ravel().astype(np.float32))
 
     def _augment(self, box, p):
         if self.rng is None:
             info = torch.utils.data.get_worker_info()
             self.rng = np.random.default_rng(info.seed if info else None)
         r = self.rng
-        c = SIZE / 2
+        size = self.size
+        c = size / 2
         m = cv2.getRotationMatrix2D((c, c), float(r.choice([0, 90, 180, 270]) + r.uniform(-12, 12)), float(r.uniform(0.8, 1.1)))
-        m[:, 2] += r.uniform(-0.08, 0.08, 2) * SIZE
-        box = cv2.warpAffine(box, m, (SIZE, SIZE), borderValue=(128, 128, 128))
+        m[:, 2] += r.uniform(-0.08, 0.08, 2) * size
+        box = cv2.warpAffine(box, m, (size, size), borderValue=(128, 128, 128))
         p = p @ m[:, :2].T + m[:, 2]
         if r.random() < 0.5:
-            box, p = box[:, ::-1].copy(), np.column_stack([SIZE - 1 - p[:, 0], p[:, 1]])
+            box, p = box[:, ::-1].copy(), np.column_stack([size - 1 - p[:, 0], p[:, 1]])
         box = np.clip(box.astype(np.float32) * r.uniform(0.7, 1.3) + r.uniform(-30, 30), 0, 255).astype(np.uint8)
         return box, p
 
@@ -166,7 +170,7 @@ def train(args) -> None:
     corners = lab[[f"{a}{k}" for k in range(4) for a in "xy"]].to_numpy(np.float32)
     fold = assign_folds(lab, "group_strict", 4)
     tr = np.ones(len(lab), bool) if args.holdout < 0 else fold != args.holdout
-    dl = DataLoader(Sheets(lab.image_id[tr], corners[tr], augment=True), batch_size=16 if args.kind == "heat" else 32, shuffle=True,
+    dl = DataLoader(Sheets(lab.image_id[tr], corners[tr], augment=True, size=args.size), batch_size=16 if args.kind == "heat" else 32, shuffle=True,
                     num_workers=8, persistent_workers=True, drop_last=True)
     model = (SheetHeat() if args.kind == "heat" else SheetNet()).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
@@ -190,7 +194,7 @@ def train(args) -> None:
         msg = f"epoch {ep + 1:2d} loss {tot / len(dl):.5f}"
         if args.holdout >= 0 and (ep + 1) % 5 == 0:
             va = ~tr
-            pred = corners_of(model, list(lab.image_id[va]), "train")
+            pred = corners_of(model, list(lab.image_id[va]), "train", size=args.size)
             err = np.linalg.norm((pred - corners[va]).reshape(-1, 4, 2) * lab[["width", "height"]].to_numpy()[va, None, :]
                                  / lab[["width", "height"]].to_numpy()[va].max(1)[:, None, None], axis=2)
             msg += f"  held-out corner error: median {np.median(err) * 100:.2f} %, 90th {np.percentile(err, 90) * 100:.2f} % of the long side"
@@ -202,7 +206,7 @@ def train(args) -> None:
 
 
 @torch.no_grad()
-def corners_of(model: SheetNet, ids, split: str, batch: int = 32) -> np.ndarray:
+def corners_of(model: SheetNet, ids, split: str, batch: int = 32, size: int = SIZE) -> np.ndarray:
     """Predicted corners (top-left, top-right, bottom-right, bottom-left) as fractions of width and height."""
     dev = next(model.parameters()).device
     model.eval()
@@ -210,9 +214,9 @@ def corners_of(model: SheetNet, ids, split: str, batch: int = 32) -> np.ndarray:
     for k in range(0, len(ids), batch):
         chunk = ids[k:k + batch]
         imgs = [cv2.cvtColor(cv2.imread(str(SRC_CACHE / f"{split}_1024" / f"{i}.jpg")), cv2.COLOR_BGR2RGB) for i in chunk]
-        boxes = [letterbox_rgb(im) for im in imgs]
+        boxes = [letterbox_rgb(im, size) for im in imgs]
         x = torch.stack([to_tensor(b[0]) for b in boxes]).to(dev)
-        p = model(x).float().cpu().numpy().reshape(-1, 4, 2) * SIZE
+        p = model(x).float().cpu().numpy().reshape(-1, 4, 2) * size
         for im, (_, s, left, top), q in zip(imgs, boxes, p):
             h, w = im.shape[:2]
             out.append((order((q - [left, top]) / s) / [w, h]).ravel())
@@ -247,7 +251,7 @@ def rectify(img: np.ndarray, corners: np.ndarray, interp: str = "area") -> np.nd
                                borderValue=(128, 128, 128))
 
 
-def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "area") -> None:
+def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "area", size: int = SIZE) -> None:
     """Every training and test photograph rectified with the detector `weights`, into <work>/{split}_1448.
 
     Idempotent: a photograph already rectified is skipped. The detector reads the 1024 px copies of
@@ -277,7 +281,7 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
     for split, ids in todo.items():
         if not ids:
             continue
-        c = corners_of(model, ids, split)
+        c = corners_of(model, ids, split, size=size)
         dst = Path(work) / f"{split}_{A4[1]}"
         dst.mkdir(parents=True, exist_ok=True)
         corners = pd.DataFrame(c, columns=[f"{a}{k}" for k in range(4) for a in "xy"]).assign(image_id=ids)
@@ -297,7 +301,7 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
 
 
 def cmd_rectify(args) -> None:
-    rectify_all(args.weights, args.work, args.interp)
+    rectify_all(args.weights, args.work, args.interp, args.size)
 
 
 def main() -> None:
@@ -311,6 +315,8 @@ def main() -> None:
     p.add_argument("--work", default=str(WORK))
     p.add_argument("--interp", choices=["area", "cubic"], default="area", help="rectify: data.rectify (area runs as bilinear)")
     p.add_argument("--kind", choices=["heat", "regress"], default="heat")
+    p.add_argument("--size", type=int, default=SIZE, help="the detector's square input: train and rectify at the same size "
+                   "(heat640.pt: 640; a detector at 640 px finds the same corners to 2.2 %%, but its sheet scores better, row 81)")
     p.add_argument("--labels", default="corners.csv", help="in data/work/sheet: corners.csv, or corners_med.csv (the median of five registrations)")
     args = p.parse_args()
     {"train": train, "rectify": cmd_rectify}[args.cmd](args)
