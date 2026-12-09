@@ -1,0 +1,70 @@
+# configs/blend18.yaml (row 72) with every sheet member averaged over two rectifications (row 77): its own sheet2 and the
+# corner regressor's sheet (data/work/sheet); the photograph members unchanged. A member <x>_ttav / <x>_all_allv is
+# <x>_tta / <x>_all_all predicted with --views data/work/sheet (scripts/final_blend.py --predict does that).
+all_share: 0.5
+
+folds:
+  - group: photograph, ConvNeXt-small with pseudo-labels (rows 17 and 23, three seeds)
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_tta, convnext_small_768_rect_pl_s7_tta, convnext_small_768_rect_pl_s11_tta]
+  - group: sheet, ConvNeXt-small (rows 46 and 52, two seeds each)
+    weight: 0.10
+    members: [convnext_small_768_sheet2_ttav, convnext_small_768_sheet2_s7_ttav, convnext_small_768_sheet2_bce_ttav,
+              convnext_small_768_sheet2_bce_s7_ttav]
+  - group: sheet, EfficientNet-V2-S (rows 45 and 47)
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_ttav, efficientnet_v2_s_768_sheet2_s7_ttav, efficientnet_v2_s_1024_sheet2_ttav]
+  - group: sheet, SigLIP 2 ViT-B/16 at 768 px (row 58, three seeds)
+    weight: 0.03
+    members: [siglip2_b16_768_sheet2_bce_ttav, siglip2_b16_768_sheet2_bce_s11_ttav, siglip2_b16_768_sheet2_bce_s7_ttav]
+  - group: sheet, SigLIP 2 ViT-B/16 at 1024 px (row 63)
+    weight: 0.07
+    members: [siglip2_b16_1024_sheet2_bce_ttav]
+  - group: sheet, DINOv2 ViT-B/14 at 768 px (row 62, two seeds)
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_ttav, dinov2_b14_768_sheet2_bce_s7_ttav]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay (row 65 and its seed 7, row 71)
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_ttav, dinov2_b14_768_sheet2_bce_ld75_s7_ttav]
+  - group: sheet, DINOv2 at 1024 px (row 67)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ttav]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay (row 70)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ld75_ttav]
+  - group: sheet, DINOv3 ViT-B/16 at 768 px (row 64)
+    weight: 0.10
+    members: [dinov3_b16_768_sheet2_bce_ttav]
+  - group: sheet, DINOv3 at 768 px with layer-wise decay (row 68)
+    weight: 0.07
+    members: [dinov3_b16_768_sheet2_bce_ld75_ttav]
+  - group: sheet, DINOv3 at 1024 px (row 68)
+    weight: 0.05
+    members: [dinov3_b16_1024_sheet2_bce_ttav]
+
+all:
+  - group: photograph, ConvNeXt-small with pseudo-labels
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_all_all]
+  - group: sheet, ConvNeXt-small
+    weight: 0.10
+    members: [convnext_small_768_sheet2_all_allv, convnext_small_768_sheet2_s7_all_allv, convnext_small_768_sheet2_bce_all_allv]
+  - group: sheet, EfficientNet-V2-S
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_all_allv, efficientnet_v2_s_768_sheet2_s7_all_allv,
+              efficientnet_v2_s_1024_sheet2_all_allv]
+  - group: sheet, SigLIP 2 at 768 px
+    weight: 0.10
+    members: [siglip2_b16_768_sheet2_bce_all_allv, siglip2_b16_768_sheet2_bce_s7_all_allv]
+  - group: sheet, DINOv2 at 768 px
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_all_allv]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_all_allv, dinov2_b14_768_sheet2_bce_ld75_s7_all_allv]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay
+    weight: 0.30
+    members: [dinov2_b14_1024_sheet2_bce_ld75_all_allv]
+  - group: sheet, DINOv3 at 768 px, plain and with layer-wise decay
+    weight: 0.22
+    members: [dinov3_b16_768_sheet2_bce_all_allv, dinov3_b16_768_sheet2_bce_ld75_all_allv]
