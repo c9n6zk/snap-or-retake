@@ -72,14 +72,19 @@ def score(folds: list[tuple[str, float]]) -> None:
     print(line)
 
 
+VIEWS = ["data/work/sheet"]          # a member ending in "v": also the sheet from the corner regressor (row 77)
+
+
 def checkpoints(name: str) -> list[Path]:
-    """The checkpoints behind a member's test prediction: four fold models, or one all-data model."""
+    """The checkpoints behind a member's test prediction: four fold models, or one all-data model. A name ending in
+    "v" (<experiment>_ttav, <experiment>_all_allv) is the same member averaged over the rectification VIEWS as well."""
+    name = name[:-1] if name.endswith(("_ttav", "_all_allv")) else name
     if name.endswith("_all_all"):
         found, want = sorted(Path(f"models/{name[:-4]}").glob("*_foldall_*.pt")), 1
     elif name.endswith("_tta"):
         found, want = sorted(Path(f"models/{name[:-4]}").glob("*_fold[0-3]_*.pt")), 4
     else:
-        sys.exit(f"{name}: a member is <experiment>_tta (fold models) or <experiment>_all_all (all-data model)")
+        sys.exit(f"{name}: a member is <experiment>_tta[v] (fold models) or <experiment>_all_all[v] (all-data model)")
     if len(found) != want:
         sys.exit(f"{name}: expected {want} checkpoint(s) in models/{name[:-4]}, found {len(found)}")
     return found
@@ -89,7 +94,7 @@ def predict(names: list[str]) -> None:
     for i, n in enumerate(names, 1):
         print(f"[{i}/{len(names)}] {n}", flush=True)
         cmd = [sys.executable, "-m", "src.predict", *map(str, checkpoints(n)), "--tta", "hflip",
-               "--out", f"submissions/{n}.csv"]
+               "--out", f"submissions/{n}.csv"] + (["--views", *VIEWS] if n.endswith("v") else [])
         subprocess.run(cmd, check=True)
 
 

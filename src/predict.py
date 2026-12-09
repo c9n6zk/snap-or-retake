@@ -30,6 +30,10 @@ def main() -> None:
     ap.add_argument("--tta", default=None, choices=["none", "hflip", "flips"],
                     help="average over mirrored views of each photograph too; default: the checkpoint "
                          "config's predict.tta, else none")
+    ap.add_argument("--views", nargs="*", default=None,
+                    help="other rectification caches (data.work folders, e.g. data/work/sheet): each checkpoint's prediction "
+                         "is the mean over its own cache and these, the same photograph rectified from another corner "
+                         "detector's corners; default: the checkpoint config's predict.views, else none")
     ap.add_argument("--sizes", type=int, nargs="*", default=None,
                     help="input sizes to average over (multi-scale TTA); default: the checkpoint config's "
                          "predict.sizes, else the training size only")
@@ -46,12 +50,17 @@ def main() -> None:
                              f"run python -m src.prepare first")
         tta = a.tta or cfg.get("predict", {}).get("tta", "none")
         sizes = a.sizes or cfg.get("predict", {}).get("sizes")
-        if sizes:
-            preds.append(predict_sizes(model, cfg, "test", sub["image_id"], sizes, cfg["train"]["amp"], tta,
-                                       a.batch_size, a.workers))
-        else:
-            dl = DataLoader(photos(cfg, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
-            preds.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
+        views = a.views if a.views is not None else cfg.get("predict", {}).get("views", [])
+        per_view = []
+        for work in [cfg["data"]["work"]] + list(views):       # predict.views: the mean over rectifications too
+            c = {**cfg, "data": {**cfg["data"], "work": work}}
+            if sizes:
+                per_view.append(predict_sizes(model, c, "test", sub["image_id"], sizes, cfg["train"]["amp"], tta,
+                                              a.batch_size, a.workers))
+            else:
+                dl = DataLoader(photos(c, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
+                per_view.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
+        preds.append(np.mean(per_view, axis=0))
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import numpy as np
 from torch.utils.data import DataLoader
 
 from src.config import load_config
@@ -29,6 +30,7 @@ def main() -> None:
     ap.add_argument("--tta", choices=["none", "hflip", "flips"], help="overrides the config's predict.tta")
     ap.add_argument("--sizes", type=int, nargs="*", help="input sizes to average over (multi-scale TTA); "
                                                         "default: the config's predict.sizes, else the training size")
+    ap.add_argument("--views", nargs="*", default=[], help="other rectification caches to average over (src/predict.py)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
@@ -36,7 +38,7 @@ def main() -> None:
     step = load_config(a.config).get("predict", {}) if a.config else {}
     tta = a.tta or step.get("tta", "none")
     sizes = a.sizes or step.get("sizes")
-    if tta == "none" and not sizes:
+    if tta == "none" and not sizes and not a.views:
         raise SystemExit("give --tta or --sizes, or --config with predict.tta or predict.sizes")
 
     checkpoints = sorted(p for p in Path(a.folder).glob("*_fold?_*.pt"))
@@ -49,13 +51,17 @@ def main() -> None:
         df = train_table(cfg)
         df["fold"] = assign_folds(df, cfg["split"]["column"], cfg["split"]["n_folds"])
         va = df[df["fold"] == int(str(ck).split("_fold")[1][0])]
-        if sizes:
-            p = predict_sizes(model, cfg, "train", va["image_id"], sizes, cfg["train"]["amp"], tta,
-                              a.batch_size, a.workers)
-        else:
-            dl = DataLoader(photos(cfg, "train", va["image_id"], va[TARGET]), batch_size=a.batch_size,
-                            num_workers=a.workers)
-            p = predict(model, dl, cfg["train"]["amp"], tta=tta)
+        per_view = []
+        for work in [cfg["data"]["work"]] + list(a.views):
+            c = {**cfg, "data": {**cfg["data"], "work": work}}
+            if sizes:
+                per_view.append(predict_sizes(model, c, "train", va["image_id"], sizes, cfg["train"]["amp"], tta,
+                                              a.batch_size, a.workers))
+            else:
+                dl = DataLoader(photos(c, "train", va["image_id"], va[TARGET]), batch_size=a.batch_size,
+                                num_workers=a.workers)
+                per_view.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
+        p = np.mean(per_view, axis=0)
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / (ck.stem + "_val.csv"), index=False)
         ok = res["eval_ok"] == 1
