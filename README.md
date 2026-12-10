@@ -9,13 +9,13 @@ Tesseract on the page, scored by RMSE on the private Kaggle leaderboard of the c
 own, warps the sheet to a flat A4 page (the course's labelling pipeline did the same with the corner
 markers, which are painted out of the released photographs), and averages 107 networks: 92 fold
 models of 23 experiments and 15 models of the same recipes trained on every photograph, half and
-half. Twenty of the 23 experiments read the flattened sheet, each over the sheets of two detectors
-(the DINO networks over three), so that no one detector's error is every network's; seven tenths of
+half. Twenty of the 23 experiments read the flattened sheet, each over the sheets of three detectors,
+so that no one detector's error is every network's; seven tenths of
 the weight is on the self-supervised vision transformers DINOv2 and DINOv3. Its out-of-fold RMSE on
 the four `group_strict` folds is **0.0904** (the reference solution: 0.194); weighted to the test
-set's page sizes, which predicted the public scores, 0.0936. Its public leaderboard score is
-**0.1024** (the reference: 0.216; 6th place on 2026-12-09). The recipe is
-[`configs/blend21.yaml`](configs/blend21.yaml);
+set's page sizes, which predicted the public scores, 0.0937. Its public leaderboard score is
+**0.10225** (the reference: 0.216; 5th place on 2026-12-10). The recipe is
+[`configs/blend22.yaml`](configs/blend22.yaml);
 the chain of validated changes that leads to it is in [`EXPERIMENTS.md`](EXPERIMENTS.md), and every
 row there has a config in [`configs/`](configs/) that reproduces its numbers.
 
@@ -45,6 +45,7 @@ the photograph, out of fold 0.1123, public 0.1255) is the release
 | 71 | the ensemble below: 23 experiments, six network families, plus the all-data models at half | 0.0910 |
 | 77, 80 | every sheet network over two rectifications, the heatmap detector's sheet and a corner regressor's, averaged | 0.0907 |
 | 81 | the DINO networks over a third: the heatmap detector at 640 px instead of 384 | 0.0904 |
+| 82 | the other sheet networks over the third as well (level out of fold, 0.0004 lower on the honest fold 0, below) | 0.0904 |
 
 The other rows of the log are changes that did not help, members of the ensemble, and two
 measurements. Among the changes that did not help: wider or more regularised small networks
@@ -92,7 +93,7 @@ helped on the photograph were dropped on the sheet: a network trained on them re
 test photographs, so they carried the photograph models' errors into the sheet models' test
 predictions (rows 42–46).
 
-**Several detectors, and an honest yardstick for them** (rows 77, 80, 81). When every network reads
+**Several detectors, and an honest yardstick for them** (rows 77 and 80–82). When every network reads
 the sheet of one detector, the ensemble cannot average away that detector's errors; averaging each
 network over the sheets of two or three detectors can. Measuring it takes care: the detectors were
 trained on every training photograph, so on the folds they rectify the validation photographs better
@@ -101,10 +102,12 @@ the detector that saw those photographs and 0.1049 on the sheet of one trained w
 Detectors trained without fold 0 give fold 0 the view the test set gets (`scripts/honest_views.py`):
 there a third detector, the same heatmap network at 640 px instead of 384, lowered the nine DINO
 fold members' blend by 0.0016 (90 % interval 0.0005 to 0.0030), although it finds the corners no
-better on average. The ordinary out-of-fold score barely moved (0.0907 to 0.0904); the public score
-went from 0.1027 to 0.1024, and the second detector had taken it from 0.1043 to 0.1027.
+better on average; the same third sheet for the other sheet networks lowered the whole fold blend
+there by a further 0.0004 (0.0001 to 0.0006). The ordinary out-of-fold score barely moved (0.0907 to
+0.0904); the public score went from 0.1027 to 0.1024 and 0.10225, and the second detector had taken
+it from 0.1043 to 0.1027.
 
-**The ensemble** ([`configs/blend21.yaml`](configs/blend21.yaml), rows 71, 72, 80 and 81). Each family has the same
+**The ensemble** ([`configs/blend22.yaml`](configs/blend22.yaml), rows 71, 72 and 80–82). Each family has the same
 share in both parts; within a family the weight is split by recipe, and equally between the seeds of
 a recipe. The weights were set by hand, by family, from the plain and the test-weighted out-of-fold
 scores; non-negative weights fitted out of fold give the same score (row 66), so they are not
@@ -122,8 +125,7 @@ overfitted to the folds.
 **What the model does at prediction time.** Nothing but its own frozen weights on the one
 photograph: three corner detectors read its 1024 px copy (the heatmap network at 384 and at 640 px,
 the corner regressor) and each gives four corners, the photograph is warped by each to a
-1024 × 1448 A4 with a 5 % margin, and each network reads those sheets (the DINO networks all three,
-the other sheet networks the first two) in grey at its own size (or, for the three photograph
+1024 × 1448 A4 with a 5 % margin, and each sheet network reads all three of those sheets in grey at its own size (or, for the three photograph
 members, the photograph letterboxed on an upright canvas), each also mirrored, the mean of them all;
 then the fixed weights of the recipe. No OCR, no
 other test image, no metadata, no network access (`src/model.py`, `load_checkpoint`, builds every
@@ -186,24 +188,28 @@ header comment of each config says where), all from the committed code, with the
 
 ### From the released checkpoints
 
-<!-- TODO (release v2.0): fill in the asset count, size and the fetch script once the release is up. -->
-
-Put the checkpoints into `models/` as [The checkpoints](#the-checkpoints) describes, rectify the
-photographs with the three released detectors (the rectification lines of the setup above), then:
+The release [`v2.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.0) holds the 107
+networks, the three corner detectors and the members' validation files and test predictions: 111
+assets, 28.4 GB (see [The checkpoints](#the-checkpoints)).
+[`scripts/fetch_checkpoints.sh`](scripts/fetch_checkpoints.sh) downloads them into `models/`, checks
+every file against [`release/v2.0.sha256`](release/v2.0.sha256), and unpacks the members' files into
+`models/` and `submissions/`. Rectify the photographs with the three detectors (the rectification
+lines of the setup above), then:
 
 ```bash
-.venv/bin/python scripts/final_blend.py configs/blend21.yaml --predict
-.venv/bin/python scripts/check_submission.py submissions/blend21_all50_tta.csv
+scripts/fetch_checkpoints.sh
+.venv/bin/python scripts/final_blend.py configs/blend22.yaml --predict
+.venv/bin/python scripts/check_submission.py submissions/blend22_all50_tta.csv
 ```
 
 `--predict` first writes every member's test prediction anew (`src.predict` with its four fold
 models, or its all-data model, on each of its sheets and their mirror images), then scores the fold
-blend out of fold (0.0904, test-weighted 0.0936) if the members' validation files are in
-`models/<x>_tta/`, `_ttav/` and `_ttav3/` (they are in
-the release too; without them the scoring is skipped), and writes the three files of the recipe: the fold blend, the all-data blend and their
-half-and-half mix, `submissions/blend21_all50_tta.csv`. From the uploaded member predictions the
-script rebuilds the uploaded file byte for byte; predictions made anew on another GPU or in another
-precision differ by floating-point noise (about 1e-3 per photograph).
+blend out of fold (0.0904, test-weighted 0.0937) from the members' validation files in
+`models/<x>_tta/` and `models/<x>_ttav3/`, and writes the three files of the recipe: the fold blend,
+the all-data blend and their half-and-half mix, `submissions/blend22_all50_tta.csv`. Without
+`--predict` the script mixes the released member predictions and rebuilds the uploaded file byte for
+byte; predictions made anew on another GPU or in another precision differ by floating-point noise
+(about 1e-3 per photograph; seven members redone on the Mac moved the blend by at most 0.0004).
 
 ### From scratch
 
@@ -233,20 +239,147 @@ precision differ by floating-point noise (about 1e-3 per photograph).
    photographs of `pseudo/blend2_fold{fold}.csv` (committed): for fold k, the mean of the
    ConvNeXt-tiny and ConvNeXt-small photograph models of rows 13 and 14 trained without fold k; for
    the all-data model, `pseudo/blend2_foldall.csv`.
-3. **The blend.** `python scripts/final_blend.py configs/blend21.yaml`.
+3. **The blend.** `python scripts/final_blend.py configs/blend22.yaml`.
 
 A run on another GPU differs from the logged numbers by the usual device and seed noise: about 0.002
 of out-of-fold RMSE for a ConvNeXt, 0.003 for DINOv2, 0.0035 for ResNet-18.
 
 ## The checkpoints
 
-<!-- TODO (release v2.0): the asset list with sizes and SHA-256, the download script, the total size. -->
+The 107 networks of the selected submission (`configs/blend22.yaml`), its three corner detectors
+(`models/sheet/heat.pt`, `sheet.pt`, `heat640.pt`) and `blend22_members.tar.gz` are the 111 assets
+of the GitHub release [`v2.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.0) of this
+repository, 28,417,854,338 bytes in all. An asset is named after its path under `models/` with `/` as
+`__` (`models/sheet/heat.pt` is `sheet__heat.pt`) and downloads from
+`https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/<asset>`;
+[`scripts/fetch_checkpoints.sh`](scripts/fetch_checkpoints.sh) fetches them all into place and checks
+them against [`release/v2.0.sha256`](release/v2.0.sha256). Each checkpoint holds its config, so
+`src.predict` rebuilds the network and its input from the file alone. `blend22_members.tar.gz` holds
+the four validation files of every fold member and the test prediction of every member, from which
+`scripts/final_blend.py configs/blend22.yaml` scores the fold blend and rebuilds the uploaded
+submission byte for byte. The same 107 networks make up blend18 (row 72), so the release covers it
+too.
 
-The 107 networks of the selected submission and its three corner detectors (`models/sheet/heat.pt`,
-`sheet.pt`, `heat640.pt`) are the
-assets of the GitHub release `v2.0` of this repository. Each checkpoint holds its config, so
-`src.predict` rebuilds the network and its input from the file alone. The twelve checkpoints of the
-first version are the assets of the release
+<details>
+<summary>The 111 assets of <code>v2.0</code>: size in bytes and SHA-256</summary>
+
+| asset | bytes | SHA-256 |
+|---|---:|---|
+| [`convnext_small_768_rect_pl__convnext_small_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl__convnext_small_768_fold0_seed42.pt) | 197,952,287 | `b79760aeb5a61c4548ea13b6fba51e252a3f46a67b969454b6b81f6380befc56` |
+| [`convnext_small_768_rect_pl__convnext_small_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl__convnext_small_768_fold1_seed42.pt) | 197,952,287 | `069d0263ea15b145d604935a9129fee225c9df0ef0fef786e137cea16b023a9c` |
+| [`convnext_small_768_rect_pl__convnext_small_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl__convnext_small_768_fold2_seed42.pt) | 197,952,287 | `1b7a688ff22361eb4968fb3cce7af838082126fa833f9dd380d0345caadb40ae` |
+| [`convnext_small_768_rect_pl__convnext_small_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl__convnext_small_768_fold3_seed42.pt) | 197,952,287 | `2c7248b6abd5c833f12cfc40af16e46b47894f4b8928da0f9be77588feed3f35` |
+| [`convnext_small_768_rect_pl_s7__convnext_small_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s7__convnext_small_768_fold0_seed7.pt) | 197,951,937 | `9dc9f84aada508bac58880798860edbec0b83bd4bf33f265941d79570f3ddb70` |
+| [`convnext_small_768_rect_pl_s7__convnext_small_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s7__convnext_small_768_fold1_seed7.pt) | 197,951,937 | `24a6ee00e80df73742eb4c28ef0cef411332fdcfb36540ae9aed058e65d87abd` |
+| [`convnext_small_768_rect_pl_s7__convnext_small_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s7__convnext_small_768_fold2_seed7.pt) | 197,951,937 | `f55cc14073b46224747b473048b0ad64b202614eeb882adf8076c73661be0115` |
+| [`convnext_small_768_rect_pl_s7__convnext_small_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s7__convnext_small_768_fold3_seed7.pt) | 197,951,937 | `272dd2b8e30f7e3a489f621a5b51aa402c05888fe30fbfc4e8fae87fe4dd0f77` |
+| [`convnext_small_768_rect_pl_s11__convnext_small_768_fold0_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s11__convnext_small_768_fold0_seed11.pt) | 197,952,287 | `7b3e0b200992d1d914ce9e0a0ef7daeff22cb12ef48943955ad382874eb82be0` |
+| [`convnext_small_768_rect_pl_s11__convnext_small_768_fold1_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s11__convnext_small_768_fold1_seed11.pt) | 197,952,287 | `25ba9a529dcac03728a18006044fd0757294db8bc369402a25b6c57b46838e41` |
+| [`convnext_small_768_rect_pl_s11__convnext_small_768_fold2_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s11__convnext_small_768_fold2_seed11.pt) | 197,952,287 | `c277857bc22a19f9650c22371d7ac751fbfa4b4048ef58062019d58820461be1` |
+| [`convnext_small_768_rect_pl_s11__convnext_small_768_fold3_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_s11__convnext_small_768_fold3_seed11.pt) | 197,952,287 | `7d33b11136cab9a3360937d02dd2c2ab57ddc184a2894272b646ddc9f081e774` |
+| [`convnext_small_768_sheet2__convnext_small_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2__convnext_small_768_fold0_seed42.pt) | 197,952,287 | `71e5665217ccfa99938a6bf0d756653b81737eee07c7d30f18f2d27673a9eadc` |
+| [`convnext_small_768_sheet2__convnext_small_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2__convnext_small_768_fold1_seed42.pt) | 197,952,287 | `c8e22e0bbde04ceb4b9897ff4e64f1c897b8bd9692e862e061986374a05bf84c` |
+| [`convnext_small_768_sheet2__convnext_small_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2__convnext_small_768_fold2_seed42.pt) | 197,952,287 | `c18caa3cd30d6f2cc8333e4640fb9ec548e552a64256c64358707c6f94c9d361` |
+| [`convnext_small_768_sheet2__convnext_small_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2__convnext_small_768_fold3_seed42.pt) | 197,952,287 | `5499f7c01a95b8cd4bc91aadef75b045034d90c5b824bd6032676fee3b5182f0` |
+| [`convnext_small_768_sheet2_s7__convnext_small_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_s7__convnext_small_768_fold0_seed7.pt) | 197,951,937 | `71ebefce9d4f06b43b8b64f798a851214200eb4213fdc0263bc429233dc510be` |
+| [`convnext_small_768_sheet2_s7__convnext_small_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_s7__convnext_small_768_fold1_seed7.pt) | 197,951,937 | `f3f9ef3f7709fc76f7839695a41e141583959d7b2357d5fed1b7b1be752ae503` |
+| [`convnext_small_768_sheet2_s7__convnext_small_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_s7__convnext_small_768_fold2_seed7.pt) | 197,951,937 | `b5a4e1f8ab514603088d35dbb622622f92ee11909ded1b44a51a4862709a559d` |
+| [`convnext_small_768_sheet2_s7__convnext_small_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_s7__convnext_small_768_fold3_seed7.pt) | 197,951,937 | `647eac2fcb019d1579a3fe326d1046ec96d98a2d51b1b39aa7c90919c27973b5` |
+| [`convnext_small_768_sheet2_bce__convnext_small_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce__convnext_small_768_fold0_seed42.pt) | 197,952,287 | `9eb19d26c81d494db49344ce924085d82f395d1e05e4596dddc303fdd93d648b` |
+| [`convnext_small_768_sheet2_bce__convnext_small_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce__convnext_small_768_fold1_seed42.pt) | 197,952,287 | `312d3fa6af34f64c8d194085c917a1009654aec97dfb2a89e76d92b5fcea2880` |
+| [`convnext_small_768_sheet2_bce__convnext_small_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce__convnext_small_768_fold2_seed42.pt) | 197,952,287 | `02332a5624bc3e55083424f0e2dd2dea9fa6623af4ed4d27751cba4bd44f2c5f` |
+| [`convnext_small_768_sheet2_bce__convnext_small_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce__convnext_small_768_fold3_seed42.pt) | 197,952,287 | `64342612c785f94727f6a7ecd89240c56aa456c35fc920962424595f89f2ea0d` |
+| [`convnext_small_768_sheet2_bce_s7__convnext_small_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce_s7__convnext_small_768_fold0_seed7.pt) | 197,951,937 | `56161918623fe9b955559d737d64f08c55b89b56857982d925b0a9b960c67977` |
+| [`convnext_small_768_sheet2_bce_s7__convnext_small_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce_s7__convnext_small_768_fold1_seed7.pt) | 197,951,937 | `d7c169d2816998b6e5e8d22f6e1423a38faa7c4d15923fcbcb30dc9ee5cd091c` |
+| [`convnext_small_768_sheet2_bce_s7__convnext_small_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce_s7__convnext_small_768_fold2_seed7.pt) | 197,951,937 | `27f97de26d3665aafaab310a786ee76a839907d67bb2f55ecd5003e690c944ec` |
+| [`convnext_small_768_sheet2_bce_s7__convnext_small_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce_s7__convnext_small_768_fold3_seed7.pt) | 197,951,937 | `51e2dc491a283b4fb68f7ca1bb861e0d07572f5c2258e825ef840283a6c28566` |
+| [`efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold0_seed42.pt) | 81,626,417 | `794ebcc154ccdfbd07a528654522981d5cfbf458aa0002d5636e61cc2e24fd37` |
+| [`efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold1_seed42.pt) | 81,626,417 | `d274e3195a8598d2acf5025fc9659cf348e1288564fc6bc5201a3e793110939e` |
+| [`efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold2_seed42.pt) | 81,626,417 | `849773b43b81a70c25f28fe712e02c030cfc83e30cfc0febf905f60ea1de98ef` |
+| [`efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2__efficientnet_v2_s_768_fold3_seed42.pt) | 81,626,417 | `1a12e1a26116cd89b364055a3a3055a44b9580b79c37eca8622776da890d3bf4` |
+| [`efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold0_seed7.pt) | 81,625,627 | `7291b1a0b9f6ab4563439e2a77cecbaede535c0ef4713fb11e0350ba7e38fe1c` |
+| [`efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold1_seed7.pt) | 81,625,627 | `4609769e634d2579dce6951d84f3b9959b5960f79696ae34ce184bba0d1f8b94` |
+| [`efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold2_seed7.pt) | 81,625,627 | `df8a6e9f0fd97f14d7d190bf087853881b0c26ef341931e2eec33720d04080c8` |
+| [`efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_s7__efficientnet_v2_s_768_fold3_seed7.pt) | 81,625,627 | `81e4b5d6e6a5f36bd79caa6a0bbb5ad0f162bf9dc955b7e060e17f7769129be6` |
+| [`efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold0_seed42.pt) | 81,627,207 | `0861069c317c6b758a9acfd87d735709ae986204df6cb9449d536063089472c6` |
+| [`efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold1_seed42.pt) | 81,627,207 | `b5e405a0fadc410bfadca6b7f0093484a32059d7e3f83d648b4a49ff29287391` |
+| [`efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold2_seed42.pt) | 81,627,207 | `10cdaca9020897ed0c8d83147d96d38cd1bc99c9d6ab1b2f2a6c50c488a26511` |
+| [`efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_1024_sheet2__efficientnet_v2_s_1024_fold3_seed42.pt) | 81,627,207 | `3beb0799e029f5c8056872daa1fb95b008b2c054e96ebef42278474a6a43a244` |
+| [`siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed42.pt) | 345,810,038 | `0a7e236ace9ca06884c7aad3e750306c92bf5b3f24ab3d2ed959d8dee0223794` |
+| [`siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed42.pt) | 345,810,038 | `40b19c74426e03bfc3a6e708ec544979cae2dc412eac970d5241a0f1bd94193d` |
+| [`siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed42.pt) | 345,810,038 | `3e65cfadea667084cb95fb30574b84d9202b18d53b8ceb8a7d0df9d4d371fc17` |
+| [`siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed42.pt) | 345,810,038 | `0e4687711f45bae540116631e641de339166236ad8960eb0da0a8ce3cd7c1d4d` |
+| [`siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed11.pt) | 345,812,150 | `8dd209c99b095cad80ba3567289869b160d5e8d09ddd959a12ae71477044a19c` |
+| [`siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed11.pt) | 345,812,150 | `26984ac79974a02281a302c46b710cfccbf46dae98a16bfe622c46488270977b` |
+| [`siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed11.pt) | 345,812,150 | `250c332bbf9b915f5ba234269a9802acbd611029930b9077954869631443cd77` |
+| [`siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed11.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s11__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed11.pt) | 345,812,150 | `e87f7d5eabb9ae8ae0b1bc8f789773ff16180ecdd123fa356acb8bb5b0b77b0c` |
+| [`siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold0_seed7.pt) | 345,811,991 | `931ed34e264c6f42cff2c136598da9f4f4fbed813360955547b091f8aaa5d392` |
+| [`siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold1_seed7.pt) | 345,811,991 | `9c003129551d055df8d4a8b75ff1c56ef440be698ecd33f1880b9a8d38d7955b` |
+| [`siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold2_seed7.pt) | 345,809,879 | `6fed558e20e3a80536b5ddb973d9f096f1b72eb50baad5d1b6efc047d5ac273f` |
+| [`siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s7__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_fold3_seed7.pt) | 345,809,879 | `f901adfc7525a8632db5a61fcf9c030739242581ee7656d8eb5f404fc1a72a7f` |
+| [`siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold0_seed42.pt) | 345,811,736 | `58d39aa1d1b465780c8833fd43815ff664514aeaf661cf727c63d2de9a4961e0` |
+| [`siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold1_seed42.pt) | 345,811,736 | `b6d31927c1f61152dce76f1ee073de3a1b5a787ffed6a82a92e15f3e2431efc6` |
+| [`siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold2_seed42.pt) | 345,811,736 | `a528af4851dc88a2319f5ead39035d2a696d4b913006073b71291cd9934b7b3e` |
+| [`siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_1024_sheet2_bce__timm_vit_base_patch16_siglip_gap_512.v2_webli_1024_fold3_seed42.pt) | 345,811,736 | `caadf59faca468bc2000dca7e314bef6178fa4db4196bb87c454030e2e7cdb3b` |
+| [`dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed42.pt) | 346,416,321 | `3182f9b7785917cf3a24dc0d372ac0f561b8beb16a88b6b9d7bd86273ab5ba19` |
+| [`dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed42.pt) | 346,416,321 | `083133124df525c915ac6382df07f4869130b46c98136f90a14f416d3833e6aa` |
+| [`dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed42.pt) | 346,416,321 | `0184caf6c4b2dfed9e119e1bd549fec31e5482424f67bce3e3fbf63f2002e51c` |
+| [`dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed42.pt) | 346,416,321 | `d16d031b5ee5b67283cb4f27ac382dc67c6e475f1b83742482f2cafa5ea49388` |
+| [`dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed7.pt) | 346,416,138 | `1cd91cd7de8fd25003bab9fbc503328f44827ecc33ec5ea3eac25288f456a2c0` |
+| [`dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed7.pt) | 346,416,138 | `98a81343c2ea354378e0471c1cb6b53a93349001dfd2f5e0b88512acf597ec16` |
+| [`dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed7.pt) | 346,416,138 | `90aa9104e7fd7927ecb8c1dbebae391c268779d657dcebefecf93689ad7747c9` |
+| [`dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed7.pt) | 346,416,138 | `5bb0b41bfe1bd793074e6656540e4b074232f9dacacf800100b6fcc52442c03c` |
+| [`dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed42.pt) | 346,416,321 | `afe99db641f79656ace910038b48b3baee8d4358bd3235ae2fbaf668c484db21` |
+| [`dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed42.pt) | 346,416,321 | `84e183997263d7b2e6fe64e016fffdea4a56a9da28b86230108d654f7e12c1f2` |
+| [`dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed42.pt) | 346,416,321 | `564454c058bac4c46f38a54fd8abdfc4fbd3179ec0e25320582f39c1f3a46545` |
+| [`dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed42.pt) | 346,416,321 | `e41129c0b717d3cfe4022668037b9f48b325b9b6a742268cb6cd989a916ff582` |
+| [`dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold0_seed7.pt) | 346,416,635 | `b612a8e8a58a7df644b14ac587af75fd0b2cad1ae732e3eb4f819c18a4723aeb` |
+| [`dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold1_seed7.pt) | 346,416,635 | `ca6244a766d4c28057453bf31c1ef4ba78b3f6b28acd264859e9dae712b871c6` |
+| [`dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold2_seed7.pt) | 346,416,635 | `c6460e90e5baa987d98f7fe0ea10d948978e4b3beec439e0f6c7a86e39cf866f` |
+| [`dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_s7__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_fold3_seed7.pt) | 346,416,635 | `17d813f3886dec408e105b990e7e2949ea018875724cba62b84467a7c7301afd` |
+| [`dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold0_seed42.pt) | 346,416,568 | `21be229168f96c0c686ba0ebbbd9b43fdc2443a0c1225db17f5fae4cbef966d8` |
+| [`dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold1_seed42.pt) | 346,416,568 | `545603febbdc3f8a0a42572dbabd2cae0a11c8a89a92ed5d320c681439d75e8f` |
+| [`dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold2_seed42.pt) | 346,416,568 | `2c2318fe5ad066161c063a00a604da59c670ca5b5a097abdf3a8769c395e6799` |
+| [`dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold3_seed42.pt) | 346,416,568 | `0495a21798a19742c071502d17d43f3bf5907ab5e0ec13c671e85fd8d26cac6a` |
+| [`dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold0_seed42.pt) | 346,416,568 | `e94101f6f2de32a987a15c4f391f5f34940c9e3a932319fed9eadc715620c14d` |
+| [`dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold1_seed42.pt) | 346,416,568 | `0a74c4db4fbad19061ca5bff5b6058d32b1830aaa60b765b88d0f206bfdf4b3d` |
+| [`dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold2_seed42.pt) | 346,416,568 | `1808dcac31eb859a5a08f4937dd5bf3b92b9f992e1aec3cfd54ded180e7b6f76` |
+| [`dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce_ld75__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_fold3_seed42.pt) | 346,416,568 | `83f5cbcb8cdab77418dd13643a52dd68335dee6a16c65a9d3e4ad90823a46ccd` |
+| [`dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold0_seed42.pt) | 342,646,428 | `635aabcd32c85732228f85e0554f402f3906805e6abdf3536ccdec44078ff168` |
+| [`dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold1_seed42.pt) | 342,646,428 | `18e87987250f71e139676c11866c4e1e4952fb1d5c504db9f5b8f5f834001714` |
+| [`dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold2_seed42.pt) | 342,646,428 | `28562a05d927e8a5935e17e04e166ec499ca7d744825c44b8c5d9d8fa7138dc7` |
+| [`dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_768_fold3_seed42.pt) | 342,646,428 | `0daecc254a1ee938136f0e3a9729f51ab64514eebf3d5436be421d21f4f24e84` |
+| [`dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold0_seed42.pt) | 342,646,492 | `5441c92c1bbe0720b3a694822a282117998962ff4b87e591f9fe5d430a0f76f1` |
+| [`dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold1_seed42.pt) | 342,646,492 | `47c6155e2ff3dca89d310f37fbafdc5e5decfa7b6bbf69f283fde883cdac133e` |
+| [`dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold2_seed42.pt) | 342,646,492 | `dc2deee98ab99b40eeea830c745eb1bcf49d7f7efbfd1d691be61b4a5b98ea28` |
+| [`dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_ld75__timm_vit_base_patch16_dinov3.lvd1689m_768_fold3_seed42.pt) | 342,646,492 | `5b1feee47def75406846f935bdff9276b2708a8c1d8cb88ca146720f6582c1ed` |
+| [`dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold0_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold0_seed42.pt) | 342,646,598 | `b1526667bc468090ada92e3c67629576a94aa29a15d68a03f3fb5b6e550bf60c` |
+| [`dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold1_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold1_seed42.pt) | 342,646,598 | `8c5a71a9be338857ea7acb47ff47eb2d07c20393526cdc5a8b3679a8a52559cf` |
+| [`dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold2_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold2_seed42.pt) | 342,646,598 | `525bb4a2a1edd0ef294cbca751450253245d146deeb662d2cf09de2f378d346e` |
+| [`dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold3_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_1024_sheet2_bce__timm_vit_base_patch16_dinov3.lvd1689m_1024_fold3_seed42.pt) | 342,646,598 | `a246dc7342c093b20c1e6431b99243eba244de686eeab4fdbb6d19f9ec3d7845` |
+| [`convnext_small_768_rect_pl_all__convnext_small_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_rect_pl_all__convnext_small_768_foldall_seed42.pt) | 197,953,051 | `5a65e41412a3dffdb25243bf621ce43ca4e21fac64dcca966173049c4d2e4909` |
+| [`convnext_small_768_sheet2_all__convnext_small_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_all__convnext_small_768_foldall_seed42.pt) | 197,952,987 | `476537422e4fc9b4adf586c237100047b4f81ac53452012da6f72c8cb5315c32` |
+| [`convnext_small_768_sheet2_s7_all__convnext_small_768_foldall_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_s7_all__convnext_small_768_foldall_seed7.pt) | 197,952,637 | `8f594476d89f2da51047df5fb10a5e491eac0c1f851ab145f9cda466436a2fc7` |
+| [`convnext_small_768_sheet2_bce_all__convnext_small_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/convnext_small_768_sheet2_bce_all__convnext_small_768_foldall_seed42.pt) | 197,948,187 | `350f5c8fd877115197489246be55cd2fe537f3546f16ef5a3d2b619d48599b7d` |
+| [`efficientnet_v2_s_768_sheet2_all__efficientnet_v2_s_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_all__efficientnet_v2_s_768_foldall_seed42.pt) | 81,627,997 | `354369f21a49b51ef24bb1c9b8c7030b54a545dced3006dccc5b695df20cc218` |
+| [`efficientnet_v2_s_768_sheet2_s7_all__efficientnet_v2_s_768_foldall_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_768_sheet2_s7_all__efficientnet_v2_s_768_foldall_seed7.pt) | 81,627,207 | `a78a6ab82bcb0955b5ad0b7054c4b72d2a524c4a3a7690495e23966bf9450137` |
+| [`efficientnet_v2_s_1024_sheet2_all__efficientnet_v2_s_1024_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/efficientnet_v2_s_1024_sheet2_all__efficientnet_v2_s_1024_foldall_seed42.pt) | 81,628,787 | `cdd818956dc506657f137d4ecd8111c65cb3c5ce028021fd7e415e8b3fffa736` |
+| [`siglip2_b16_768_sheet2_bce_all__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_all__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_foldall_seed42.pt) | 345,810,356 | `c60634c1f68955309196bce71a414d7145b4958d4d860241731564f974b375fd` |
+| [`siglip2_b16_768_sheet2_bce_s7_all__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_foldall_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/siglip2_b16_768_sheet2_bce_s7_all__timm_vit_base_patch16_siglip_gap_512.v2_webli_768_foldall_seed7.pt) | 345,811,736 | `2fef1471163934e55da16c738369e68d7fa65d2c1da6367f37cff887aefb6a32` |
+| [`dinov2_b14_768_sheet2_bce_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed42.pt) | 346,416,815 | `303aee5b71a2ae99a51016cbb9739dfee7b59908f0572934fd46094d0b2815a3` |
+| [`dinov2_b14_768_sheet2_bce_ld75_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed42.pt) | 346,414,950 | `bbc75cee52615a86804c3b5fc68f6b07d23ca80f01b18323ac2c38a6c2b9a4e7` |
+| [`dinov2_b14_768_sheet2_bce_ld75_s7_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed7.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_768_sheet2_bce_ld75_s7_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_768_foldall_seed7.pt) | 346,417,133 | `52e276f5f0da3d064597409ef3565444e4380722b6787f185e22aadd10d50519` |
+| [`dinov2_b14_1024_sheet2_bce_ld75_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov2_b14_1024_sheet2_bce_ld75_all__timm_vit_base_patch14_reg4_dinov2.lvd142m_1024_foldall_seed42.pt) | 346,416,998 | `860e043da9cebc9eb58d4dcecb4415f366244d62912c2199fbde0c7f8f30e5ed` |
+| [`dinov3_b16_768_sheet2_bce_all__timm_vit_base_patch16_dinov3.lvd1689m_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_all__timm_vit_base_patch16_dinov3.lvd1689m_768_foldall_seed42.pt) | 342,644,959 | `17c274f14f68565bebf8bc3f2f86ca5cfc8b8a61f81aa8baca2d04afe9dbe672` |
+| [`dinov3_b16_768_sheet2_bce_ld75_all__timm_vit_base_patch16_dinov3.lvd1689m_768_foldall_seed42.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/dinov3_b16_768_sheet2_bce_ld75_all__timm_vit_base_patch16_dinov3.lvd1689m_768_foldall_seed42.pt) | 342,645,023 | `4bd2f78a416123900669095e2b91b31827006ed26bf51739c2514ca595a96d24` |
+| [`sheet__heat.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/sheet__heat.pt) | 45,830,819 | `a54f7793c25791994ef53386312c11f4cf276ca16856b3ad02958e556815e4c3` |
+| [`sheet__sheet.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/sheet__sheet.pt) | 44,793,995 | `6673d8a67dce328417acde4cdfa07a46f78112e8c9c0e68f7cc8f6ef36c2e13b` |
+| [`sheet__heat640.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/sheet__heat640.pt) | 45,837,755 | `29734257630b8a78c02dc890009c28fb2d370785da59c294d8aa2812aec85244` |
+| [`blend22_members.tar.gz`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.0/blend22_members.tar.gz) | 1,214,394 | `a40496a57e50786786a335f9388e85e44fa0ce355c612773db5fd2ba22f6f88e` |
+
+</details>
+
+The twelve checkpoints of the first version are the assets of the release
 [`v1.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v1.0), listed with their SHA-256 in
 the README of the tag `v1.0`.
 
