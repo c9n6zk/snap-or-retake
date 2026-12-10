@@ -41,6 +41,9 @@ def main() -> None:
                     help="other rectification caches (data.work folders, e.g. data/work/sheet): each checkpoint's prediction "
                          "is the mean over its own cache and these, the same photograph rectified from another corner "
                          "detector's corners; default: the checkpoint config's predict.views, else none")
+    ap.add_argument("--work", default=None,
+                    help="this rectification cache in place of the checkpoint config's data.work, e.g. its upright "
+                         "version (src/orient.py)")
     ap.add_argument("--sizes", type=int, nargs="*", default=None,
                     help="input sizes to average over (multi-scale TTA); default: the checkpoint config's "
                          "predict.sizes, else the training size only")
@@ -50,6 +53,8 @@ def main() -> None:
     for ck in a.checkpoints:
         model, cfg = load_checkpoint(ck)
         sub = test_table(cfg)
+        if a.work:
+            cfg = {**cfg, "data": {**cfg["data"], "work": a.work}}
         paths = [cache_path(cfg, "test", i) for i in sub["image_id"]]
         missing = [p for p in paths if not p.exists()]
         if missing:

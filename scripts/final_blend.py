@@ -7,7 +7,8 @@
 With --predict, each member's submissions/<name>.csv is written anew by src.predict from its checkpoints (TTA hflip;
 a member ending in "v" also averaged over the corner regressor's sheet, one ending in "v3" over that and the 640 px
 detector's sheet13 as well, one ending in "v4" over those and the sheet rectified from the painted-out markers,
-data/work/sheet20, on the photographs whose markers were found, rows 77, 81 and 83):
+data/work/sheet20, on the photographs whose markers were found, one ending in "v5" over the same four sheets each turned
+the right way up where src/orient.py calls it upside down, rows 77, 81, 83 and 84):
 a fold member `<x>_tta` from the four models/<x>/*_fold?_*.pt, an all-data member `<x>_all` from
 models/<x>_all/*_foldall_*.pt (README, "The checkpoints"). On another GPU, or in another precision, the predictions
 differ from the uploaded ones by the usual floating-point noise (about 1e-3 per photograph).
@@ -78,13 +79,15 @@ def score(folds: list[tuple[str, float]]) -> None:
 VIEWS = ["data/work/sheet"]          # a member ending in "v": also the sheet from the corner regressor (row 77)
 VIEWS3 = ["data/work/sheet", "data/work/sheet13"]  # ending in "v3": and the 640 px heatmap detector's (row 81)
 VIEWS4 = VIEWS3 + ["data/work/sheet20"]             # ending in "v4": and the markers' (src/markers.py, row 83)
+WORK5 = "data/work/sheet2u"                          # ending in "v5": VIEWS4's sheets the right way up (src/orient.py, row 84)
+VIEWS5 = ["data/work/sheetu", "data/work/sheet13u", "data/work/sheet20u"]
 
 
 def checkpoints(name: str) -> list[Path]:
     """The checkpoints behind a member's test prediction: four fold models, or one all-data model. A name ending in
     "v" (<experiment>_ttav, <experiment>_all_allv) is the same member averaged over the rectification VIEWS as well,
-    one ending in "v3" over VIEWS3, one ending in "v4" over VIEWS4."""
-    if name.endswith(("_ttav3", "_all_allv3", "_ttav4", "_all_allv4")):
+    one ending in "v3" over VIEWS3, one ending in "v4" over VIEWS4, one ending in "v5" over WORK5 and VIEWS5."""
+    if name.endswith(("_ttav3", "_all_allv3", "_ttav4", "_all_allv4", "_ttav5", "_all_allv5")):
         name = name[:-2]
     elif name.endswith(("_ttav", "_all_allv")):
         name = name[:-1]
@@ -103,7 +106,8 @@ def predict(names: list[str]) -> None:
     for i, n in enumerate(names, 1):
         print(f"[{i}/{len(names)}] {n}", flush=True)
         cmd = [sys.executable, "-m", "src.predict", *map(str, checkpoints(n)), "--tta", "hflip",
-               "--out", f"submissions/{n}.csv"] + (["--views", *VIEWS4] if n.endswith("v4") else
+               "--out", f"submissions/{n}.csv"] + (["--work", WORK5, "--views", *VIEWS5] if n.endswith("v5") else
+                                                    ["--views", *VIEWS4] if n.endswith("v4") else
                                                     ["--views", *VIEWS3] if n.endswith("v3") else
                                                     ["--views", *VIEWS] if n.endswith("v") else [])
         subprocess.run(cmd, check=True)
