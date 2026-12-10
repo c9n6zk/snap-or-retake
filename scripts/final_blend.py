@@ -6,7 +6,8 @@
 
 With --predict, each member's submissions/<name>.csv is written anew by src.predict from its checkpoints (TTA hflip;
 a member ending in "v" also averaged over the corner regressor's sheet, one ending in "v3" over that and the 640 px
-detector's sheet13 as well, rows 77 and 81):
+detector's sheet13 as well, one ending in "v4" over those and the sheet rectified from the painted-out markers,
+data/work/sheet20, on the photographs whose markers were found, rows 77, 81 and 83):
 a fold member `<x>_tta` from the four models/<x>/*_fold?_*.pt, an all-data member `<x>_all` from
 models/<x>_all/*_foldall_*.pt (README, "The checkpoints"). On another GPU, or in another precision, the predictions
 differ from the uploaded ones by the usual floating-point noise (about 1e-3 per photograph).
@@ -76,13 +77,14 @@ def score(folds: list[tuple[str, float]]) -> None:
 
 VIEWS = ["data/work/sheet"]          # a member ending in "v": also the sheet from the corner regressor (row 77)
 VIEWS3 = ["data/work/sheet", "data/work/sheet13"]  # ending in "v3": and the 640 px heatmap detector's (row 81)
+VIEWS4 = VIEWS3 + ["data/work/sheet20"]             # ending in "v4": and the markers' (src/markers.py, row 83)
 
 
 def checkpoints(name: str) -> list[Path]:
     """The checkpoints behind a member's test prediction: four fold models, or one all-data model. A name ending in
     "v" (<experiment>_ttav, <experiment>_all_allv) is the same member averaged over the rectification VIEWS as well,
-    one ending in "v3" over VIEWS3."""
-    if name.endswith(("_ttav3", "_all_allv3")):
+    one ending in "v3" over VIEWS3, one ending in "v4" over VIEWS4."""
+    if name.endswith(("_ttav3", "_all_allv3", "_ttav4", "_all_allv4")):
         name = name[:-2]
     elif name.endswith(("_ttav", "_all_allv")):
         name = name[:-1]
@@ -101,7 +103,8 @@ def predict(names: list[str]) -> None:
     for i, n in enumerate(names, 1):
         print(f"[{i}/{len(names)}] {n}", flush=True)
         cmd = [sys.executable, "-m", "src.predict", *map(str, checkpoints(n)), "--tta", "hflip",
-               "--out", f"submissions/{n}.csv"] + (["--views", *VIEWS3] if n.endswith("v3") else
+               "--out", f"submissions/{n}.csv"] + (["--views", *VIEWS4] if n.endswith("v4") else
+                                                    ["--views", *VIEWS3] if n.endswith("v3") else
                                                     ["--views", *VIEWS] if n.endswith("v") else [])
         subprocess.run(cmd, check=True)
 
