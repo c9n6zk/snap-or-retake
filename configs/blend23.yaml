@@ -1,0 +1,72 @@
+# configs/blend22.yaml (row 82) with every sheet member averaged over a fourth view (row 83): the sheet rectified from the
+# painted-out markers (src/markers.py, data/work/sheet20), on the photographs whose four markers were found; each view
+# weighs the same, and a photograph without markers keeps blend22's three. A member <x>_ttav4 / <x>_all_allv4 is <x>_tta /
+# <x>_all_all predicted with --views data/work/sheet data/work/sheet13 data/work/sheet20 (scripts/final_blend.py --predict
+# does that); the weights and the photograph members are blend22's.
+all_share: 0.5
+
+folds:
+  - group: photograph, ConvNeXt-small with pseudo-labels (rows 17 and 23, three seeds)
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_tta, convnext_small_768_rect_pl_s7_tta, convnext_small_768_rect_pl_s11_tta]
+  - group: sheet, ConvNeXt-small (rows 46 and 52, two seeds each)
+    weight: 0.10
+    members: [convnext_small_768_sheet2_ttav4, convnext_small_768_sheet2_s7_ttav4, convnext_small_768_sheet2_bce_ttav4,
+              convnext_small_768_sheet2_bce_s7_ttav4]
+  - group: sheet, EfficientNet-V2-S (rows 45 and 47)
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_ttav4, efficientnet_v2_s_768_sheet2_s7_ttav4, efficientnet_v2_s_1024_sheet2_ttav4]
+  - group: sheet, SigLIP 2 ViT-B/16 at 768 px (row 58, three seeds)
+    weight: 0.03
+    members: [siglip2_b16_768_sheet2_bce_ttav4, siglip2_b16_768_sheet2_bce_s11_ttav4, siglip2_b16_768_sheet2_bce_s7_ttav4]
+  - group: sheet, SigLIP 2 ViT-B/16 at 1024 px (row 63)
+    weight: 0.07
+    members: [siglip2_b16_1024_sheet2_bce_ttav4]
+  - group: sheet, DINOv2 ViT-B/14 at 768 px (row 62, two seeds)
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_ttav4, dinov2_b14_768_sheet2_bce_s7_ttav4]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay (row 65 and its seed 7, row 71)
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_ttav4, dinov2_b14_768_sheet2_bce_ld75_s7_ttav4]
+  - group: sheet, DINOv2 at 1024 px (row 67)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ttav4]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay (row 70)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ld75_ttav4]
+  - group: sheet, DINOv3 ViT-B/16 at 768 px (row 64)
+    weight: 0.10
+    members: [dinov3_b16_768_sheet2_bce_ttav4]
+  - group: sheet, DINOv3 at 768 px with layer-wise decay (row 68)
+    weight: 0.07
+    members: [dinov3_b16_768_sheet2_bce_ld75_ttav4]
+  - group: sheet, DINOv3 at 1024 px (row 68)
+    weight: 0.05
+    members: [dinov3_b16_1024_sheet2_bce_ttav4]
+
+all:
+  - group: photograph, ConvNeXt-small with pseudo-labels
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_all_all]
+  - group: sheet, ConvNeXt-small
+    weight: 0.10
+    members: [convnext_small_768_sheet2_all_allv4, convnext_small_768_sheet2_s7_all_allv4, convnext_small_768_sheet2_bce_all_allv4]
+  - group: sheet, EfficientNet-V2-S
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_all_allv4, efficientnet_v2_s_768_sheet2_s7_all_allv4,
+              efficientnet_v2_s_1024_sheet2_all_allv4]
+  - group: sheet, SigLIP 2 at 768 px
+    weight: 0.10
+    members: [siglip2_b16_768_sheet2_bce_all_allv4, siglip2_b16_768_sheet2_bce_s7_all_allv4]
+  - group: sheet, DINOv2 at 768 px
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_all_allv4]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_all_allv4, dinov2_b14_768_sheet2_bce_ld75_s7_all_allv4]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay
+    weight: 0.30
+    members: [dinov2_b14_1024_sheet2_bce_ld75_all_allv4]
+  - group: sheet, DINOv3 at 768 px, plain and with layer-wise decay
+    weight: 0.22
+    members: [dinov3_b16_768_sheet2_bce_all_allv4, dinov3_b16_768_sheet2_bce_ld75_all_allv4]
