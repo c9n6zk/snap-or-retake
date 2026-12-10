@@ -21,6 +21,13 @@ from src.evaluate import predict, predict_sizes
 from src.model import load_checkpoint
 
 
+def _spread(p, have: np.ndarray) -> np.ndarray:
+    """Predictions for the photographs a view holds, NaN for the rest."""
+    out = np.full(len(have), np.nan, dtype=np.asarray(p).dtype)
+    out[have] = p
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Write a submission from one or more checkpoints")
     ap.add_argument("checkpoints", nargs="+")
@@ -54,13 +61,17 @@ def main() -> None:
         per_view = []
         for work in [cfg["data"]["work"]] + list(views):       # predict.views: the mean over rectifications too
             c = {**cfg, "data": {**cfg["data"], "work": work}}
+            # a view may hold only some photographs (src/markers.py: those whose markers were found); each photograph
+            # is averaged over the views that hold it, and the checkpoint's own cache holds them all
+            have = np.array([cache_path(c, "test", i).exists() for i in sub["image_id"]])
+            ids = sub["image_id"][have]
             if sizes:
-                per_view.append(predict_sizes(model, c, "test", sub["image_id"], sizes, cfg["train"]["amp"], tta,
-                                              a.batch_size, a.workers))
+                p = predict_sizes(model, c, "test", ids, sizes, cfg["train"]["amp"], tta, a.batch_size, a.workers)
             else:
-                dl = DataLoader(photos(c, "test", sub["image_id"]), batch_size=a.batch_size, num_workers=a.workers)
-                per_view.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
-        preds.append(np.mean(per_view, axis=0))
+                dl = DataLoader(photos(c, "test", ids), batch_size=a.batch_size, num_workers=a.workers)
+                p = predict(model, dl, cfg["train"]["amp"], tta=tta)
+            per_view.append(p if have.all() else _spread(p, have))
+        preds.append(np.mean(per_view, axis=0) if not np.isnan(per_view).any() else np.nanmean(per_view, axis=0))
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)

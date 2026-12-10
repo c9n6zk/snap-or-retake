@@ -18,7 +18,7 @@ import numpy as np
 from torch.utils.data import DataLoader
 
 from src.config import load_config
-from src.data import TARGET, assign_folds, photos, train_table
+from src.data import TARGET, assign_folds, cache_path, photos, train_table
 from src.evaluate import predict, predict_sizes, rmse
 from src.model import load_checkpoint
 
@@ -59,14 +59,22 @@ def main() -> None:
         per_view = []
         for work in [a.work or cfg["data"]["work"]] + list(a.views):
             c = {**cfg, "data": {**cfg["data"], "work": work}}
+            # a view may hold only some photographs (src/predict.py): each is averaged over the views that hold it
+            have = np.array([cache_path(c, "train", i).exists() for i in va["image_id"]])
+            v = va[have]
             if sizes:
-                per_view.append(predict_sizes(model, c, "train", va["image_id"], sizes, cfg["train"]["amp"], tta,
-                                              a.batch_size, a.workers))
+                q = predict_sizes(model, c, "train", v["image_id"], sizes, cfg["train"]["amp"], tta, a.batch_size, a.workers)
             else:
-                dl = DataLoader(photos(c, "train", va["image_id"], va[TARGET]), batch_size=a.batch_size,
+                dl = DataLoader(photos(c, "train", v["image_id"], v[TARGET]), batch_size=a.batch_size,
                                 num_workers=a.workers)
-                per_view.append(predict(model, dl, cfg["train"]["amp"], tta=tta))
-        p = np.mean(per_view, axis=0)
+                q = predict(model, dl, cfg["train"]["amp"], tta=tta)
+            if have.all():
+                per_view.append(q)
+            else:
+                full = np.full(len(va), np.nan, dtype=np.asarray(q).dtype)
+                full[have] = q
+                per_view.append(full)
+        p = np.mean(per_view, axis=0) if not np.isnan(per_view).any() else np.nanmean(per_view, axis=0)
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / (ck.stem + "_val.csv"), index=False)
         ok = res["eval_ok"] == 1
