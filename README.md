@@ -64,8 +64,10 @@ weighted to the test set's sharpness (row 28), ImageNet-12k weights (row 30), me
 outputs (row 31), weight averaging (row 33), cleaner corner labels and illumination flattening for
 the sheet (rows 53–54, 56), the large SigLIP 2 ViT-L (row 61), and, on the last day, a lower
 threshold for turning the page, a gate on the photographs whose detectors disagree, separate
-treatment of the worst photographs, a DINOv2 trained on the markers' sheets and a larger weight for
-the markers' sheet (rows 85–89). The measurements: the learning
+treatment of the worst photographs, a DINOv2 trained on the markers' sheets, a larger weight for
+the markers' sheet, and SigLIP 2 with layer-wise learning-rate decay (rows 85–90; the best SigLIP 2
+network alone, 0.0954, but it errs where the ensemble does). The last row, 91, restates the selected
+submission. The measurements: the learning
 curve (row 32: twice the training pages are worth about 0.017) and a fold ensemble against one model
 on more data (row 37: the mean of both beats either, which is why the all-data models join the fold
 models instead of replacing them).
