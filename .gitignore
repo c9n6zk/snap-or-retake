@@ -54,3 +54,6 @@ kaggle.json
 # Weights & Biases local run directory
 wandb/
 kaggle/kaggle.env
+
+# the members package of a release, downloaded by scripts/fetch_checkpoints.sh
+/blend*_members.tar.gz

@@ -3,11 +3,13 @@
 #
 #   scripts/fetch_checkpoints.sh                 # release v2.0: the 107 networks of configs/blend22.yaml, the three
 #                                                # corner detectors, and blend22_members.tar.gz, unpacked
+#   TAG=v2.1 scripts/fetch_checkpoints.sh        # release v2.1: the orientation check (models/sheet/orient*.pt) and
+#                                                # blend24_members.tar.gz (configs/blend24.yaml; its networks are v2.0's)
 #   GH=1 scripts/fetch_checkpoints.sh            # with the GitHub CLI (gh auth login) instead of curl
 #
 # An asset is named after its path under models/ with "/" as "__" (models/sheet/heat.pt is sheet__heat.pt). A file
 # already in place with the right checksum is not downloaded again, so the script can be rerun after an interruption.
-# blend22_members.tar.gz holds every member's validation files (models/<x>_tta/, models/<x>_ttav3/) and test
+# A blend*_members.tar.gz holds every member's validation files (models/<x>_tta/, models/<x>_ttav3/ or _ttav5/) and test
 # prediction (submissions/<member>.csv); it is unpacked into models/ and submissions/ (README, "The checkpoints").
 set -euo pipefail
 TAG=${TAG:-v2.0}
@@ -35,7 +37,9 @@ done < "$LIST"
 
 $SUM -c --quiet "$LIST"
 echo "all $(wc -l < "$LIST" | tr -d ' ') files match $LIST"
-if [ -f blend22_members.tar.gz ] && grep -q " blend22_members.tar.gz$" "$LIST"; then
-  tar -xzf blend22_members.tar.gz
-  echo "unpacked blend22_members.tar.gz into models/ and submissions/"
-fi
+for pack in $(awk '/_members\.tar\.gz$/ {print $2}' "$LIST"); do
+  if [ -f "$pack" ]; then
+    tar -xzf "$pack"
+    echo "unpacked $pack into models/ and submissions/"
+  fi
+done

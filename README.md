@@ -6,17 +6,21 @@ Tesseract on the page, scored by RMSE on the private Kaggle leaderboard of the c
 *Snap or Retake: Document Photo Usability*.
 
 **The selected submission** finds the sheet of paper in the photograph with corner detectors of its
-own, warps the sheet to a flat A4 page (the course's labelling pipeline did the same with the corner
-markers, which are painted out of the released photographs), and averages 107 networks: 92 fold
+own and, where they can still be seen, with the painted-out corner markers; warps the sheet to a flat
+A4 page (the course's labelling pipeline did the same with those markers); turns the page the right
+way up where a self-supervised check says it is upside down; and averages 107 networks: 92 fold
 models of 23 experiments and 15 models of the same recipes trained on every photograph, half and
-half. Twenty of the 23 experiments read the flattened sheet, each over the sheets of three detectors,
-so that no one detector's error is every network's; seven tenths of
-the weight is on the self-supervised vision transformers DINOv2 and DINOv3. Its out-of-fold RMSE on
-the four `group_strict` folds is **0.0904** (the reference solution: 0.194); weighted to the test
-set's page sizes, which predicted the public scores, 0.0937. Its public leaderboard score is
-**0.10225** (the reference: 0.216; 5th place on 2026-12-10). The recipe is
-[`configs/blend22.yaml`](configs/blend22.yaml);
-the chain of validated changes that leads to it is in [`EXPERIMENTS.md`](EXPERIMENTS.md), and every
+half. Twenty of the 23 experiments read the flattened sheet, each over four rectifications (three
+detectors' and, where they are found, the markers'), so that no one rectification's error is every
+network's; seven tenths of the weight is on the self-supervised vision transformers DINOv2 and
+DINOv3. Its out-of-fold RMSE on the four `group_strict` folds is **0.0897** (the reference solution:
+0.194); weighted to the test set's page sizes, which predicted the public scores, 0.0932. Its public
+leaderboard score is **0.10300** (the reference: 0.216). The recipe is
+[`configs/blend24.yaml`](configs/blend24.yaml). The second submission selected for the private
+leaderboard is the same ensemble without the markers' sheet and without the turning,
+[`configs/blend22.yaml`](configs/blend22.yaml) (out of fold 0.0904, public 0.10225, 5th place on
+2026-12-10): the public pages did not confirm those two last steps, so the pair covers both answers.
+The chain of validated changes that leads to them is in [`EXPERIMENTS.md`](EXPERIMENTS.md), and every
 row there has a config in [`configs/`](configs/) that reproduces its numbers.
 
 The repository started from the course's reference solution (lab 4's small network trained from
@@ -46,6 +50,8 @@ the photograph, out of fold 0.1123, public 0.1255) is the release
 | 77, 80 | every sheet network over two rectifications, the heatmap detector's sheet and a corner regressor's, averaged | 0.0907 |
 | 81 | the DINO networks over a third: the heatmap detector at 640 px instead of 384 | 0.0904 |
 | 82 | the other sheet networks over the third as well (level out of fold, 0.0004 lower on the honest fold 0, below) | 0.0904 |
+| 83 | where the painted-out corner markers can be found, the sheet warped onto them as a fourth view (0.0008 lower on the honest fold 0) | 0.0901 |
+| 84 | every view turned the right way up where a self-supervised check says the page is upside down | 0.0897 |
 
 The other rows of the log are changes that did not help, members of the ensemble, and two
 measurements. Among the changes that did not help: wider or more regularised small networks
@@ -56,7 +62,10 @@ native resolution beside the global view (row 24), attention pooling, multi-leve
 distribution head (rows 25, 35, 36), a first layer at twice the resolution (rows 26–27), training
 weighted to the test set's sharpness (row 28), ImageNet-12k weights (row 30), metadata as side
 outputs (row 31), weight averaging (row 33), cleaner corner labels and illumination flattening for
-the sheet (rows 53–54, 56), and the large SigLIP 2 ViT-L (row 61). The measurements: the learning
+the sheet (rows 53–54, 56), the large SigLIP 2 ViT-L (row 61), and, on the last day, a lower
+threshold for turning the page, a gate on the photographs whose detectors disagree, separate
+treatment of the worst photographs, a DINOv2 trained on the markers' sheets and a larger weight for
+the markers' sheet (rows 85–89). The measurements: the learning
 curve (row 32: twice the training pages are worth about 0.017) and a fold ensemble against one model
 on more data (row 37: the mean of both beats either, which is why the all-data models join the fold
 models instead of replacing them).
@@ -107,7 +116,23 @@ there by a further 0.0004 (0.0001 to 0.0006). The ordinary out-of-fold score bar
 0.0904); the public score went from 0.1027 to 0.1024 and 0.10225, and the second detector had taken
 it from 0.1043 to 0.1027.
 
-**The ensemble** ([`configs/blend22.yaml`](configs/blend22.yaml), rows 71, 72 and 80–82). Each family has the same
+**The markers' sheet, and the right way up** (rows 83–84). The paint over the ArUco markers carries
+no sensor noise, so in a map of the photograph's local noise each marker is a quiet square.
+[`src/markers.py`](src/markers.py) looks for the four of them near where the markers sit on a
+detector's sheet, fits a square to the quietest box, and, where all four are clear (four photographs
+in five), warps the photograph onto them: the label's own rectification, found without training
+anything. As a fourth view it lowered the honest fold 0 by 0.0008 (0.0972 to 0.0964). Rectification
+then makes the page's long side vertical but leaves open which end is up; the networks score an
+upside-down sheet lower than the same sheet upright, and the test holds more of them than the
+training set (12 % of its sheets against 5 %). [`src/orient.py`](src/orient.py) learns which way up
+print is without OCR, as an ImageNet ResNet-18 that tells a training sheet from the same sheet turned
+by 180 degrees, and every view is turned where it says p > 0.8: the 101 training photographs it turns
+went from 0.0979 to 0.0901, the whole fold blend from 0.0901 to 0.0897. The public pages moved the
+other way (0.10225, 0.10237 and 0.10300 for steps 82, 83 and 84), within the noise of the seventy or
+so public photographs that the turning changes, which come from a handful of recordings; hence the
+second selected submission.
+
+**The ensemble** ([`configs/blend24.yaml`](configs/blend24.yaml), rows 71, 72 and 80–84: the members and weights of blend22). Each family has the same
 share in both parts; within a family the weight is split by recipe, and equally between the seeds of
 a recipe. The weights were set by hand, by family, from the plain and the test-weighted out-of-fold
 scores; non-negative weights fitted out of fold give the same score (row 66), so they are not
@@ -125,9 +150,11 @@ overfitted to the folds.
 **What the model does at prediction time.** Nothing but its own frozen weights on the one
 photograph: three corner detectors read its 1024 px copy (the heatmap network at 384 and at 640 px,
 the corner regressor) and each gives four corners, the photograph is warped by each to a
-1024 × 1448 A4 with a 5 % margin, and each sheet network reads all three of those sheets in grey at its own size (or, for the three photograph
-members, the photograph letterboxed on an upright canvas), each also mirrored, the mean of them all;
-then the fixed weights of the recipe. No OCR, no
+1024 × 1448 A4 with a 5 % margin; where the noise map shows all four painted-out markers clearly, it is
+also warped onto them; the orientation check turns each of those sheets by 180 degrees where it calls
+the page upside down; each sheet network reads all of those sheets in grey at its own size (or, for
+the three photograph members, the photograph letterboxed on an upright canvas), each also mirrored,
+the mean of them all; then the fixed weights of the recipe. No OCR, no
 other test image, no metadata, no network access (`src/model.py`, `load_checkpoint`, builds every
 network without downloading anything and loads its weights from the checkpoint).
 
@@ -158,10 +185,17 @@ set -a; . ./.env; set +a; export PYTHONPATH=.
                                           # view: the corner regressor's sheet
 .venv/bin/python -m src.sheet rectify --size 640 --weights models/sheet/heat640.pt --work data/work/sheet13
                                           # the third: the heatmap detector at 640 px
+.venv/bin/python -m src.markers rectify --prior data/work/sheet2 --splits test --work data/work/sheet20
+                                          # the fourth: the painted-out markers' sheet, where all four are found
+for v in sheet2 sheet sheet13 sheet20; do # every view the right way up: <view>u, turned sheets and links
+  .venv/bin/python -m src.orient upright --weights models/sheet/orient.pt --work data/work/$v --out data/work/${v}u --splits test
+done
 ```
 
-The rectification needs the corner detectors, `models/sheet/heat.pt`, `sheet.pt` and `heat640.pt`: from the release (see
-[The checkpoints](#the-checkpoints)) or trained anew (see [From scratch](#from-scratch)).
+The rectification needs the corner detectors, `models/sheet/heat.pt`, `sheet.pt` and `heat640.pt`, and
+the turning needs the orientation check, `models/sheet/orient.pt`: from the releases (see
+[The checkpoints](#the-checkpoints)) or trained anew (see [From scratch](#from-scratch)). The
+markers' search trains nothing.
 `src/config.py` picks CUDA, then the Mac GPU (MPS), then the CPU; `DL_DEVICE=cpu` forces a choice.
 Mixed precision is bfloat16 on CUDA Ampere+ and on MPS (torch 2.5 or newer), float16 with loss
 scaling on an older CUDA GPU such as Kaggle's T4, full precision on the CPU. The timm backbones
@@ -189,27 +223,30 @@ header comment of each config says where), all from the committed code, with the
 ### From the released checkpoints
 
 The release [`v2.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.0) holds the 107
-networks, the three corner detectors and the members' validation files and test predictions: 111
-assets, 28.4 GB (see [The checkpoints](#the-checkpoints)).
-[`scripts/fetch_checkpoints.sh`](scripts/fetch_checkpoints.sh) downloads them into `models/`, checks
-every file against [`release/v2.0.sha256`](release/v2.0.sha256), and unpacks the members' files into
-`models/` and `submissions/`. Rectify the photographs with the three detectors (the rectification
-lines of the setup above), then:
+networks and the three corner detectors (111 assets, 28.4 GB); the release
+[`v2.1`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.1) adds the orientation check and
+the members' validation files and test predictions of blend24 (see [The checkpoints](#the-checkpoints)).
+[`scripts/fetch_checkpoints.sh`](scripts/fetch_checkpoints.sh) downloads a release into `models/`,
+checks every file against `release/<tag>.sha256`, and unpacks the members' files into `models/` and
+`submissions/`. Rectify the photographs with the three detectors and the markers, and turn the views
+upright (the rectification lines of the setup above), then:
 
 ```bash
-scripts/fetch_checkpoints.sh
-.venv/bin/python scripts/final_blend.py configs/blend22.yaml --predict
-.venv/bin/python scripts/check_submission.py submissions/blend22_all50_tta.csv
+scripts/fetch_checkpoints.sh && TAG=v2.1 scripts/fetch_checkpoints.sh
+.venv/bin/python scripts/final_blend.py configs/blend24.yaml --predict
+.venv/bin/python scripts/check_submission.py submissions/blend24_all50_tta.csv
 ```
 
 `--predict` first writes every member's test prediction anew (`src.predict` with its four fold
-models, or its all-data model, on each of its sheets and their mirror images), then scores the fold
-blend out of fold (0.0904, test-weighted 0.0937) from the members' validation files in
-`models/<x>_tta/` and `models/<x>_ttav3/`, and writes the three files of the recipe: the fold blend,
-the all-data blend and their half-and-half mix, `submissions/blend22_all50_tta.csv`. Without
+models, or its all-data model, on each of its four upright sheets and their mirror images), then
+scores the fold blend out of fold (0.0897, test-weighted 0.0932) from the members' validation files in
+`models/<x>_tta/` and `models/<x>_ttav5/`, and writes the three files of the recipe: the fold blend,
+the all-data blend and their half-and-half mix, `submissions/blend24_all50_tta.csv`. Without
 `--predict` the script mixes the released member predictions and rebuilds the uploaded file byte for
 byte; predictions made anew on another GPU or in another precision differ by floating-point noise
-(about 1e-3 per photograph; seven members redone on the Mac moved the blend by at most 0.0004).
+(about 1e-3 per photograph; seven members redone on the Mac moved the blend by at most 0.0004). The
+second selected submission is `scripts/final_blend.py configs/blend22.yaml`, from the members' files
+of `v2.0` (its three sheets need no markers and no turning).
 
 ### From scratch
 
@@ -218,8 +255,10 @@ byte; predictions made anew on another GPU or in another precision differ by flo
    `python -m src.sheet train --kind heat --out models/sheet/heat.pt` (with `--holdout 0` it reports
    the corner error on a held-out fold instead), the corner regressor
    `python -m src.sheet train --kind regress --out models/sheet/sheet.pt` and the heatmap detector at
-   640 px `python -m src.sheet train --size 640 --out models/sheet/heat640.pt`. Then the rectification
-   lines of the setup.
+   640 px `python -m src.sheet train --size 640 --out models/sheet/heat640.pt`; the orientation check
+   `python -m src.orient train --work data/work/sheet2 --out models/sheet/orient.pt` (for its
+   validation, `--half 0` and `--half 1`: trained without the pages of one `layout_id` parity, each
+   scoring the other). Then the rectification lines of the setup (the markers' search trains nothing).
 2. **Each member of the recipe.** A fold member `<x>_tta` is `configs/<x>.yaml` trained on the four
    folds, its validation files with TTA, and its test prediction:
    ```bash
@@ -228,7 +267,10 @@ byte; predictions made anew on another GPU or in another precision differ by flo
    python -m src.predict models/<x>/*_fold?_*.pt --tta hflip --out submissions/<x>_tta.csv
    ```
    A member over two or three sheets, `<x>_ttav` or `<x>_ttav3`, adds them to both commands:
-   `--views data/work/sheet` or `--views data/work/sheet data/work/sheet13`, and `--out` with its name.
+   `--views data/work/sheet` or `--views data/work/sheet data/work/sheet13`, and `--out` with its name;
+   a member of blend24, `<x>_ttav5`, reads the upright caches: `--work data/work/sheet2u --views
+   data/work/sheetu data/work/sheet13u data/work/sheet20u` (a photograph without markers is averaged
+   over the three views that hold it).
    An all-data member `<x>_all_all` is the same config on every photograph:
    ```bash
    python -m src.train --fold all --config configs/<x>.yaml --out models/<x>_all
@@ -239,15 +281,16 @@ byte; predictions made anew on another GPU or in another precision differ by flo
    photographs of `pseudo/blend2_fold{fold}.csv` (committed): for fold k, the mean of the
    ConvNeXt-tiny and ConvNeXt-small photograph models of rows 13 and 14 trained without fold k; for
    the all-data model, `pseudo/blend2_foldall.csv`.
-3. **The blend.** `python scripts/final_blend.py configs/blend22.yaml`.
+3. **The blend.** `python scripts/final_blend.py configs/blend24.yaml` (and `configs/blend22.yaml`).
 
 A run on another GPU differs from the logged numbers by the usual device and seed noise: about 0.002
 of out-of-fold RMSE for a ConvNeXt, 0.003 for DINOv2, 0.0035 for ResNet-18.
 
 ## The checkpoints
 
-The 107 networks of the selected submission (`configs/blend22.yaml`), its three corner detectors
-(`models/sheet/heat.pt`, `sheet.pt`, `heat640.pt`) and `blend22_members.tar.gz` are the 111 assets
+The 107 networks of both selected submissions (`configs/blend24.yaml` and `configs/blend22.yaml`),
+their three corner detectors (`models/sheet/heat.pt`, `sheet.pt`, `heat640.pt`) and
+`blend22_members.tar.gz` are the 111 assets
 of the GitHub release [`v2.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.0) of this
 repository, 28,417,854,338 bytes in all. An asset is named after its path under `models/` with `/` as
 `__` (`models/sheet/heat.pt` is `sheet__heat.pt`) and downloads from
@@ -379,6 +422,24 @@ too.
 
 </details>
 
+The selected submission, blend24 ([`configs/blend24.yaml`](configs/blend24.yaml)), uses the same 107
+networks and three detectors; the release
+[`v2.1`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v2.1) adds what it needs beyond them:
+the orientation check (`models/sheet/orient.pt`; `orient_h0.pt` and `orient_h1.pt`, each trained
+without the pages of one `layout_id` parity, gave the validation its upright sheets) and
+`blend24_members.tar.gz`, the four validation files of every fold member (`models/<x>_ttav5/` for the
+sheet members) and the test prediction of every member, from which `scripts/final_blend.py
+configs/blend24.yaml` scores the fold blend and rebuilds the uploaded submission byte for byte (checked
+from a clean checkout). `TAG=v2.1 scripts/fetch_checkpoints.sh` fetches them and checks them against
+[`release/v2.1.sha256`](release/v2.1.sha256). The markers' search has no weights.
+
+| asset of `v2.1` | bytes | SHA-256 |
+|---|---:|---|
+| [`sheet__orient.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.1/sheet__orient.pt) | 44,778,635 | `12df24091e2b4e241097f91893b721b12ca70a0df036ee52d6e5baff35f52c2b` |
+| [`sheet__orient_h0.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.1/sheet__orient_h0.pt) | 44,778,891 | `5bbefcfb37d29094da854781a01e52032576acbddcf717e294a582f641b2082f` |
+| [`sheet__orient_h1.pt`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.1/sheet__orient_h1.pt) | 44,778,891 | `d66e505f5f49a4ce8dc4ea6a3d270475edaf287f670daeb3c0549d90d9c074ab` |
+| [`blend24_members.tar.gz`](https://github.com/c9n6zk/snap-or-retake/releases/download/v2.1/blend24_members.tar.gz) | 1,213,357 | `332dabd536d0d058d24e8dc902d4dfb4e91083351821090e82e70d43b5c375de` |
+
 The twelve checkpoints of the first version are the assets of the release
 [`v1.0`](https://github.com/c9n6zk/snap-or-retake/releases/tag/v1.0), listed with their SHA-256 in
 the README of the tag `v1.0`.
@@ -411,6 +472,8 @@ single seed is not a result. `data/work/test_weights_sheet.csv` comes from
 |---|---|
 | `configs/*.yaml` | one file per row of the log and per ensemble member; `configs/blend*.yaml` the recipes of the submissions |
 | `src/sheet.py` | the corner detectors (`SheetHeat`, and `SheetNet`, the corner regressor), their training at any input size (`--size`), the rectification to A4 |
+| `src/markers.py` | the painted-out markers found in the local noise map without training, and the sheet warped onto them (the fourth view) |
+| `src/orient.py` | the self-supervised orientation check and the upright caches (`<view>u`) |
 | `src/data.py` | the tables, the folds, the resize cache, the upright canvas, the label-safe augmentation, the pseudo-labelled rows |
 | `src/model.py` | lab 4's small network; the torchvision ResNet, EfficientNet and ConvNeXt backbones and the timm ViTs (`TokenMap`: patch tokens back on their grid) with the same head |
 | `src/train.py` | one run: a fold or all photographs; mixed precision, gradient accumulation, the pseudo-labelled rows |
