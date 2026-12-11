@@ -30,6 +30,7 @@ train:
   backbone_lr: 0.1               # the final norm at 1e-4; the blocks below it slower, by layer_decay each
   layer_decay: 0.75              # block i at 1e-4 * 0.75 ** (12 - i), the embeddings at 1e-4 * 0.75 ** 13
   sanity_backbone_lr: 0.3        # scripts/sanity.py only: overfitting one batch in 100 steps needs a faster backbone
+  sanity_steps: 200              # scripts/sanity.py only: in float16 on Kaggle's T4 100 steps reached 0.0367 -> 0.0052, short of a tenth (the Mac: 0.0007)
   sanity_seed_tolerance: 1.0e-3   # scripts/sanity.py only: fused attention is not bit-reproducible on a GPU
   weight_decay: 0.05             # the usual for transformers
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
