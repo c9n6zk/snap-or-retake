@@ -267,7 +267,10 @@ scores the fold blend out of fold (0.0897, test-weighted 0.0932) from the member
 the all-data blend and their half-and-half mix, `submissions/blend24_all50_tta.csv`. Without
 `--predict` the script mixes the released member predictions and rebuilds the uploaded file byte for
 byte; predictions made anew on another GPU or in another precision differ by floating-point noise
-(about 1e-3 per photograph; seven members redone on the Mac moved the blend by at most 0.0004). The
+(about 1e-3 per photograph; seven members redone on the Mac moved the blend by at most 0.0004). Three
+of blend24's members were redone along exactly this path on the last day (the markers' sheet and the
+four upright caches built anew, then `src.predict`: an EfficientNet-V2-S fold member and the DINOv2
+all-data models at 768 and at 1024 px) and match their released files to 0.0004. The
 second selected submission is `scripts/final_blend.py configs/blend22.yaml`, from the members' files
 of `v2.0` (its three sheets need no markers and no turning).
 
