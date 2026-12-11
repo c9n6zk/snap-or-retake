@@ -51,6 +51,39 @@ def download_inputs() -> None:
             sh(f"kaggle datasets download {slug} -p {INPUT}/{local} --unzip -q", check=False)
 
 
+def prebuilt(cfg: dict) -> None:
+    """data.prebuilt: the rectified cache comes ready as the private dataset <user>/<name> (train_1448/, test_1448/,
+    folders or the zips Kaggle keeps them as); linked to data.work, its photographs counted against the tables."""
+    name = cfg["data"]["prebuilt"]
+    local = INPUT / name
+    for attempt in range(30):                  # a fresh upload can still be processing on Kaggle's side
+        if not any(local.glob("**/train_1448*")):
+            shutil.rmtree(local, ignore_errors=True)
+            sh(f"kaggle datasets download {USER}/{name} -p {local} --unzip -q", check=False)
+        for z in list(local.glob("**/*_1448.zip")):
+            shutil.unpack_archive(str(z), str(z.with_suffix("")))
+            z.unlink()
+        if any(local.glob("**/train_1448")) and any(local.glob("**/test_1448")):
+            break
+        print(f"   {name} not ready yet; again in a minute", flush=True)
+        time.sleep(60)
+    work = Path(cfg["data"]["work"])
+    work.mkdir(parents=True, exist_ok=True)
+    for split in ("train", "test"):              # the folder that holds the sheets themselves, however nested
+        held = [d for d in local.glob(f"**/{split}_1448") if d.is_dir() and any(d.glob("*.jpg"))]
+        assert held, f"{name}: no {split}_1448 folder with sheets in it"
+        if not (work / f"{split}_1448").exists():
+            (work / f"{split}_1448").symlink_to(held[0].resolve())
+    root = local
+    import pandas as pd
+    for split, table in (("train", find("train.csv")), ("test", find("sample_submission.csv"))):
+        ids = pd.read_csv(table)["image_id"]
+        missing = [i for i in ids if not (work / f"{split}_1448" / f"{i}.jpg").exists()]
+        # a missing sheet would otherwise be made by src.prepare from the plain photograph: stop instead
+        assert not missing, f"{name}: {len(missing)} {split} sheets missing, e.g. {missing[0]}"
+    print(f"   {name}: every training and test sheet in place ({work} -> {root})", flush=True)
+
+
 def fetch_code() -> None:
     """The latest committed code, as kaggle/push.sh uploaded it."""
     shutil.rmtree(REPO, ignore_errors=True)
@@ -141,7 +174,10 @@ def run(job: dict) -> None:
     upload_dir.mkdir(parents=True)
     status = {"job": job, "stage": "started", "folds_done": [], "time": time.strftime("%Y-%m-%d %H:%M:%S")}
     upload(job, upload_dir, status)
-    sh(f"python -m src.prepare --config {config}", env=env)
+    if cfg["data"].get("prebuilt"):
+        prebuilt(cfg)                           # ready-made cache: nothing to rectify or resize
+    else:
+        sh(f"python -m src.prepare --config {config}", env=env)
     n = cfg["train"]["batch_size"] // int(cfg["train"].get("accumulate", 1))
     sh(f"python scripts/sanity.py --config {config} --n {n}", env=env)
     folds = ["all"] if job["folds"] == "all" else [int(k) for k in str(job["folds"]).split(",")]
