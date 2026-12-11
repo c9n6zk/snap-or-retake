@@ -1,0 +1,74 @@
+# configs/blend22.yaml (row 82) with a larger input for the large sheets of eight DINO members (row 93): a member whose
+# name ends in "L" predicts a sheet at least 1300 px long in the photograph (src/sheet.py, sheet_long_px) once more on its
+# own view at a larger input than it was trained at, 1152 px for a network trained at 1024 px and 896 px for one trained at
+# 768 px, and that prediction is half of its value there (src/predict.py --large; scripts/final_blend.py --predict passes
+# it). No network is retrained. The eight: the two DINOv2 fold experiments at 1024 px and the six DINOv2 and DINOv3
+# all-data models; the fold blend 0.0904 -> 0.0900 (test-weighted 0.0937 -> 0.0934), public 0.10243 against 0.10225.
+# Not selected (EXPERIMENTS.md, row 93). The groups and weights are blend22's.
+all_share: 0.5
+
+folds:
+  - group: photograph, ConvNeXt-small with pseudo-labels (rows 17 and 23, three seeds)
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_tta, convnext_small_768_rect_pl_s7_tta, convnext_small_768_rect_pl_s11_tta]
+  - group: sheet, ConvNeXt-small (rows 46 and 52, two seeds each)
+    weight: 0.10
+    members: [convnext_small_768_sheet2_ttav3, convnext_small_768_sheet2_s7_ttav3, convnext_small_768_sheet2_bce_ttav3,
+              convnext_small_768_sheet2_bce_s7_ttav3]
+  - group: sheet, EfficientNet-V2-S (rows 45 and 47)
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_ttav3, efficientnet_v2_s_768_sheet2_s7_ttav3, efficientnet_v2_s_1024_sheet2_ttav3]
+  - group: sheet, SigLIP 2 ViT-B/16 at 768 px (row 58, three seeds)
+    weight: 0.03
+    members: [siglip2_b16_768_sheet2_bce_ttav3, siglip2_b16_768_sheet2_bce_s11_ttav3, siglip2_b16_768_sheet2_bce_s7_ttav3]
+  - group: sheet, SigLIP 2 ViT-B/16 at 1024 px (row 63)
+    weight: 0.07
+    members: [siglip2_b16_1024_sheet2_bce_ttav3]
+  - group: sheet, DINOv2 ViT-B/14 at 768 px (row 62, two seeds)
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_ttav3, dinov2_b14_768_sheet2_bce_s7_ttav3]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay (row 65 and its seed 7, row 71)
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_ttav3, dinov2_b14_768_sheet2_bce_ld75_s7_ttav3]
+  - group: sheet, DINOv2 at 1024 px (row 67)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ttav3L]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay (row 70)
+    weight: 0.15
+    members: [dinov2_b14_1024_sheet2_bce_ld75_ttav3L]
+  - group: sheet, DINOv3 ViT-B/16 at 768 px (row 64)
+    weight: 0.10
+    members: [dinov3_b16_768_sheet2_bce_ttav3]
+  - group: sheet, DINOv3 at 768 px with layer-wise decay (row 68)
+    weight: 0.07
+    members: [dinov3_b16_768_sheet2_bce_ld75_ttav3]
+  - group: sheet, DINOv3 at 1024 px (row 68)
+    weight: 0.05
+    members: [dinov3_b16_1024_sheet2_bce_ttav3]
+
+all:
+  - group: photograph, ConvNeXt-small with pseudo-labels
+    weight: 0.05
+    members: [convnext_small_768_rect_pl_all_all]
+  - group: sheet, ConvNeXt-small
+    weight: 0.10
+    members: [convnext_small_768_sheet2_all_allv3, convnext_small_768_sheet2_s7_all_allv3, convnext_small_768_sheet2_bce_all_allv3]
+  - group: sheet, EfficientNet-V2-S
+    weight: 0.05
+    members: [efficientnet_v2_s_768_sheet2_all_allv3, efficientnet_v2_s_768_sheet2_s7_all_allv3,
+              efficientnet_v2_s_1024_sheet2_all_allv3]
+  - group: sheet, SigLIP 2 at 768 px
+    weight: 0.10
+    members: [siglip2_b16_768_sheet2_bce_all_allv3, siglip2_b16_768_sheet2_bce_s7_all_allv3]
+  - group: sheet, DINOv2 at 768 px
+    weight: 0.07
+    members: [dinov2_b14_768_sheet2_bce_all_allv3L]
+  - group: sheet, DINOv2 at 768 px with layer-wise decay
+    weight: 0.13
+    members: [dinov2_b14_768_sheet2_bce_ld75_all_allv3L, dinov2_b14_768_sheet2_bce_ld75_s7_all_allv3L]
+  - group: sheet, DINOv2 at 1024 px with layer-wise decay
+    weight: 0.30
+    members: [dinov2_b14_1024_sheet2_bce_ld75_all_allv3L]
+  - group: sheet, DINOv3 at 768 px, plain and with layer-wise decay
+    weight: 0.22
+    members: [dinov3_b16_768_sheet2_bce_all_allv3L, dinov3_b16_768_sheet2_bce_ld75_all_allv3L]

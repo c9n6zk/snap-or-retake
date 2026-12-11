@@ -67,7 +67,10 @@ threshold for turning the page, a gate on the photographs whose detectors disagr
 treatment of the worst photographs, a DINOv2 trained on the markers' sheets, a larger weight for
 the markers' sheet, SigLIP 2 with layer-wise learning-rate decay (rows 85–90; the best SigLIP 2
 network alone, 0.0954, but it errs where the ensemble does), and an offset for the photographs of
-16:9 and wider cameras (row 91). The last row, 92, restates the selected
+16:9 and wider cameras (row 91). Row 92 is the last day's review of the test-side chain (the
+detectors do not memorise their training photographs; a quarter of the markers' frames are the wrong
+ones; nothing is left for a student trained on the test photographs), row 93 a larger input for the
+large sheets (better out of fold, not on the public pages). The last row, 94, restates the selected
 submission. The measurements: the learning
 curve (row 32: twice the training pages are worth about 0.017) and a fold ensemble against one model
 on more data (row 37: the mean of both beats either, which is why the all-data models join the fold
@@ -134,6 +137,23 @@ went from 0.0979 to 0.0901, the whole fold blend from 0.0901 to 0.0897. The publ
 other way (0.10225, 0.10237 and 0.10300 for steps 82, 83 and 84), within the noise of the seventy or
 so public photographs that the turning changes, which come from a handful of recordings; hence the
 second selected submission.
+
+**A larger input for the large sheets** (row 93, not selected). The label was computed on the page
+at the camera's full resolution, and a network trained at 1024 px sees a sheet that is 1700 px long
+in the photograph at 920. A vision transformer takes any input size (its position embeddings are
+interpolated), so a DINO member can predict a large sheet, one at least 1300 px long in the
+photograph ([`src/sheet.py`](src/sheet.py), `sheet_long_px`: five training photographs in six, two
+test photographs in three), once more on its own view at a slightly larger input than it was trained
+at, 896 px for 768 and 1152 px for 1024, with half of its weight there (`src/predict.py --large`); no
+network is retrained. With the same weights at 1152 px instead of 1024 px, DINOv2 with layer decay
+goes from 0.0929 to 0.0913 out of fold: the large sheets gain (0.0912 to 0.0889), the small ones lose
+(0.1016 to 0.1033), hence the gate; at 1280 px the page looks too large to the network and the score
+falls back (0.0945). A network trained at 768 px gains the same on the large sheets at 864 and at
+896 px; SigLIP 2 loses at any larger input. With eight DINO members predicted this way
+([`configs/blend25.yaml`](configs/blend25.yaml)) the fold blend goes from 0.0904 to 0.0900, better
+on all four folds, but the public pages did not confirm it (0.10243 against 0.10225), the fourth
+step in a row to score better out of fold and worse there (rows 83, 84, 89 and 93). The pair selected
+for the private leaderboard therefore stays as it was.
 
 **The ensemble** ([`configs/blend24.yaml`](configs/blend24.yaml), rows 71, 72 and 80–84: the members and weights of blend22). Each family has the same
 share in both parts; within a family the weight is split by recipe, and equally between the seeds of
