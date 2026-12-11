@@ -300,6 +300,22 @@ def rectify_all(weights: str | Path, work: str | Path = WORK, interp: str = "are
         print(f"{split}: {len(ids)} rectified -> {dst}", flush=True)
 
 
+def sheet_long_px(work: str | Path, split: str) -> pd.Series:
+    """The sheet's long side in the photograph, in the photograph's own pixels, per image_id: the mean of the two
+    longest sides of the quadrilateral the detector found (<work>/pred_<split>.csv, written by `rectify_all`).
+
+    How much of the page's detail the photograph holds. A sheet 1700 px long is shrunk to fit a 1024 px canvas and
+    loses detail the label was computed from; one 1100 px long is not (src/predict.py, --large, row 93)."""
+    from PIL import Image
+    corners = pd.read_csv(Path(work) / f"pred_{split}.csv").set_index("image_id")[[f"{a}{k}" for k in range(4) for a in "xy"]]
+    out = {}
+    for i, c in zip(corners.index, corners.to_numpy(float)):
+        with Image.open(RAW / split / f"{i}.jpg") as im:        # the header only: the photograph's width and height
+            q = c.reshape(4, 2) * im.size
+        out[i] = float(np.sort(np.linalg.norm(q - np.roll(q, -1, axis=0), axis=1))[2:].mean())
+    return pd.Series(out)
+
+
 def cmd_rectify(args) -> None:
     rectify_all(args.weights, args.work, args.interp, args.size)
 

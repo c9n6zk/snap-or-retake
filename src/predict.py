@@ -47,12 +47,20 @@ def main() -> None:
     ap.add_argument("--sizes", type=int, nargs="*", default=None,
                     help="input sizes to average over (multi-scale TTA); default: the checkpoint config's "
                          "predict.sizes, else the training size only")
+    ap.add_argument("--large", type=int, default=None,
+                    help="a larger input size for the photographs that hold more detail than the training size shows: "
+                         "a photograph whose sheet is at least --large-from px long (src/sheet.py, sheet_long_px, from the "
+                         "checkpoint's own detector cache) is predicted at this size too, on the checkpoint's cache, and "
+                         "that prediction gets --large-share of its weight, the mean over the views the rest (row 93)")
+    ap.add_argument("--large-from", type=float, default=1300.0)
+    ap.add_argument("--large-share", type=float, default=0.5)
     a = ap.parse_args()
 
     preds, sub = [], None
     for ck in a.checkpoints:
         model, cfg = load_checkpoint(ck)
         sub = test_table(cfg)
+        detector_cache = cfg["data"]["work"]                    # where the checkpoint's detector wrote its corners
         if a.work:
             cfg = {**cfg, "data": {**cfg["data"], "work": a.work}}
         paths = [cache_path(cfg, "test", i) for i in sub["image_id"]]
@@ -76,7 +84,15 @@ def main() -> None:
                 dl = DataLoader(photos(c, "test", ids), batch_size=a.batch_size, num_workers=a.workers)
                 p = predict(model, dl, cfg["train"]["amp"], tta=tta)
             per_view.append(p if have.all() else _spread(p, have))
-        preds.append(np.mean(per_view, axis=0) if not np.isnan(per_view).any() else np.nanmean(per_view, axis=0))
+        p = np.mean(per_view, axis=0) if not np.isnan(per_view).any() else np.nanmean(per_view, axis=0)
+        if a.large:                                             # the large sheets once more, at the larger input
+            from src.sheet import sheet_long_px
+            big = sheet_long_px(detector_cache, "test").reindex(sub["image_id"]).to_numpy() >= a.large_from
+            c = {**cfg, "data": {**cfg["data"], "image_size": a.large}}
+            dl = DataLoader(photos(c, "test", sub["image_id"][big]), batch_size=a.batch_size, num_workers=a.workers)
+            p = np.asarray(p, dtype=float)
+            p[big] = (1 - a.large_share) * p[big] + a.large_share * np.asarray(predict(model, dl, cfg["train"]["amp"], tta=tta), dtype=float)
+        preds.append(p)
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)

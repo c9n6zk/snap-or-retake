@@ -5,6 +5,8 @@
     python scripts/final_blend.py configs/blend16.yaml --predict  # first every member's test prediction from its checkpoints
 
 With --predict, each member's submissions/<name>.csv is written anew by src.predict from its checkpoints (TTA hflip;
+a member whose name ends in "L" also predicts its large sheets, those at least 1300 px long in the photograph, at a larger
+input, 896 px for a network trained at 768 px and 1152 px for one trained at 1024 px, with half the weight, row 93;
 a member ending in "v" also averaged over the corner regressor's sheet, one ending in "v3" over that and the 640 px
 detector's sheet13 as well, one ending in "v4" over those and the sheet rectified from the painted-out markers,
 data/work/sheet20, on the photographs whose markers were found, one ending in "v5" over the same four sheets each turned
@@ -81,12 +83,18 @@ VIEWS3 = ["data/work/sheet", "data/work/sheet13"]  # ending in "v3": and the 640
 VIEWS4 = VIEWS3 + ["data/work/sheet20"]             # ending in "v4": and the markers' (src/markers.py, row 83)
 WORK5 = "data/work/sheet2u"                          # ending in "v5": VIEWS4's sheets the right way up (src/orient.py, row 84)
 VIEWS5 = ["data/work/sheetu", "data/work/sheet13u", "data/work/sheet20u"]
+# a member ending in "L": its large sheets (src/sheet.py, sheet_long_px at least LARGE_FROM) also at the larger input
+# for its training size, that prediction LARGE_SHARE of the weight (src/predict.py --large, row 93)
+LARGE, LARGE_FROM, LARGE_SHARE = {768: 896, 1024: 1152}, 1300, 0.5
 
 
 def checkpoints(name: str) -> list[Path]:
     """The checkpoints behind a member's test prediction: four fold models, or one all-data model. A name ending in
     "v" (<experiment>_ttav, <experiment>_all_allv) is the same member averaged over the rectification VIEWS as well,
-    one ending in "v3" over VIEWS3, one ending in "v4" over VIEWS4, one ending in "v5" over WORK5 and VIEWS5."""
+    one ending in "v3" over VIEWS3, one ending in "v4" over VIEWS4, one ending in "v5" over WORK5 and VIEWS5; a final "L"
+    (the large sheets also at a larger input) changes nothing about the checkpoints."""
+    if name.endswith("L"):
+        name = name[:-1]
     if name.endswith(("_ttav3", "_all_allv3", "_ttav4", "_all_allv4", "_ttav5", "_all_allv5")):
         name = name[:-2]
     elif name.endswith(("_ttav", "_all_allv")):
@@ -102,14 +110,25 @@ def checkpoints(name: str) -> list[Path]:
     return found
 
 
+def large_size(name: str) -> int:
+    """The larger input of a member ending in "L", from the training size in its experiment's name."""
+    trained = [k for k in LARGE if f"_{k}_" in name]
+    if len(trained) != 1:
+        sys.exit(f"{name}: no training size among {sorted(LARGE)} in the name, so no larger input for it")
+    return LARGE[trained[0]]
+
+
 def predict(names: list[str]) -> None:
     for i, n in enumerate(names, 1):
         print(f"[{i}/{len(names)}] {n}", flush=True)
+        v = n[:-1] if n.endswith("L") else n                    # the name without the "L": its last letters name the views
         cmd = [sys.executable, "-m", "src.predict", *map(str, checkpoints(n)), "--tta", "hflip",
-               "--out", f"submissions/{n}.csv"] + (["--work", WORK5, "--views", *VIEWS5] if n.endswith("v5") else
-                                                    ["--views", *VIEWS4] if n.endswith("v4") else
-                                                    ["--views", *VIEWS3] if n.endswith("v3") else
-                                                    ["--views", *VIEWS] if n.endswith("v") else [])
+               "--out", f"submissions/{n}.csv"] + (["--work", WORK5, "--views", *VIEWS5] if v.endswith("v5") else
+                                                    ["--views", *VIEWS4] if v.endswith("v4") else
+                                                    ["--views", *VIEWS3] if v.endswith("v3") else
+                                                    ["--views", *VIEWS] if v.endswith("v") else [])
+        if n.endswith("L"):
+            cmd += ["--large", str(large_size(n)), "--large-from", str(LARGE_FROM), "--large-share", str(LARGE_SHARE)]
         subprocess.run(cmd, check=True)
 
 

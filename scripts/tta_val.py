@@ -34,6 +34,11 @@ def main() -> None:
     ap.add_argument("--work", help="this rectification cache in place of the config's data.work (one view on its own, "
                                    "e.g. a hold-out detector's sheet: scripts/honest_views.py)")
     ap.add_argument("--folds", help="only these fold models, e.g. 0 (default: all four)")
+    ap.add_argument("--large", type=int, help="a larger input size for the photographs whose sheet is at least --large-from "
+                                              "px long: predicted at it too, on the checkpoint's cache, with --large-share "
+                                              "of the weight (src/predict.py, row 93)")
+    ap.add_argument("--large-from", type=float, default=1300.0)
+    ap.add_argument("--large-share", type=float, default=0.5)
     ap.add_argument("--out", required=True)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
@@ -41,7 +46,7 @@ def main() -> None:
     step = load_config(a.config).get("predict", {}) if a.config else {}
     tta = a.tta or step.get("tta", "none")
     sizes = a.sizes or step.get("sizes")
-    if tta == "none" and not sizes and not a.views and not a.work:
+    if tta == "none" and not sizes and not a.views and not a.work and not a.large:
         raise SystemExit("give --tta or --sizes, or --config with predict.tta or predict.sizes")
 
     checkpoints = sorted(p for p in Path(a.folder).glob("*_fold?_*.pt"))
@@ -75,6 +80,14 @@ def main() -> None:
                 full[have] = q
                 per_view.append(full)
         p = np.mean(per_view, axis=0) if not np.isnan(per_view).any() else np.nanmean(per_view, axis=0)
+        if a.large:                                             # the large sheets once more, at the larger input
+            from src.sheet import sheet_long_px
+            big = sheet_long_px(cfg["data"]["work"], "train").reindex(va["image_id"]).to_numpy() >= a.large_from
+            c = {**cfg, "data": {**cfg["data"], "work": a.work or cfg["data"]["work"], "image_size": a.large}}
+            v = va[big]
+            dl = DataLoader(photos(c, "train", v["image_id"], v[TARGET]), batch_size=a.batch_size, num_workers=a.workers)
+            p = np.asarray(p, dtype=float)
+            p[big] = (1 - a.large_share) * p[big] + a.large_share * np.asarray(predict(model, dl, cfg["train"]["amp"], tta=tta), dtype=float)
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / (ck.stem + "_val.csv"), index=False)
         ok = res["eval_ok"] == 1
